@@ -3,18 +3,20 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Front\Controller\User;
 
 use Dou\Core\Facade\DB;
+use Dou\Core\Foundation\Configuration\Config;
 use Dou\Core\Service\User\UserContactQuery;
 use Dou\Core\Web\Http\ApiResponse;
 use Dou\Core\Web\Http\Request;
@@ -40,7 +42,7 @@ if (!defined('IN_DOUCO')) {
  *   route=user/contact/{id}/edit  (GET)    → edit()     编辑表单
  *   route=user/contact/{id}       (PUT)    → update()   编辑保存
  *   route=user/contact/{id}       (DELETE) → destroy()  删除
- *   route=user/contact/set        (GET)    → set()      设为默认
+ *   route=user/contact/set        (POST)    → set()      设为默认
  *   route=user/contact/list_json → listJson() JSON 列表（snake → camel 自动映射；同义 ?route=user/contact/listJson）
  *   route=user/contact/info    → info()     JSON 单条
  */
@@ -89,7 +91,7 @@ class ContactController extends BaseController
         $result = $this->contactService->buildContactListData(auth('front')->id(), $page, route('user.contact'));
 
         foreach ($result['list'] as &$item) {
-            $item['url_default'] = route('user.contact.set', [], ['query' => ['id' => $item['id']]]);
+            $item['url_default'] = route('user.contact.set');
             $item['url_edit'] = route('user.contact.edit', ['id' => $item['id']]);
             $item['url_delete'] = route('user.contact.destroy', ['id' => $item['id']]);
         }
@@ -118,7 +120,7 @@ class ContactController extends BaseController
      *
      * @return Response
      */
-    public function create()
+    public function create(Request $request)
     {
         $urHere = $this->breadcrumb->build('user', 'user_contact_create');
 
@@ -134,6 +136,7 @@ class ContactController extends BaseController
             // 数据
             'head' => lang('user_contact_create'),
             'contact' => $this->emptyContactFormRow(),
+            'book_selection' => $this->bookingContactContext($request),
         ]);
     }
 
@@ -156,7 +159,26 @@ class ContactController extends BaseController
             );
         }
 
-        return $this->respond($request, route('user.contact'), array(), lang('user_contact_create') . lang('success'));
+        $booking = $this->bookingContactContext($request);
+        $url = $booking ? route('book.contact', array(), array('query' => $booking + array('contact_id' => $newId))) : route('user.contact');
+        return $this->respond($request, $url, array(), lang('user_contact_create') . lang('success'));
+    }
+
+    /**
+     * 获取预约页传入的联系人录入上下文。
+     *
+     * @param Request $request 当前请求
+     * @return array 预约确认页参数
+     */
+    private function bookingContactContext(Request $request)
+    {
+        $id = $request->integer('book_item_id', 0);
+        $date = $request->date('book_date');
+        $time = $request->input('book_start_time', '');
+        if (!Config::get('features.book', false) || !$id || !$date || !is_string($time) || !preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/D', $time)) {
+            return array();
+        }
+        return array('id' => $id, 'date' => $date, 'start_time' => $time);
     }
 
     /**

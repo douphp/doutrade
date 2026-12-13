@@ -6,12 +6,14 @@
 
 namespace Dou\Core\Infra\Plugin\Support;
 
+use Dou\Core\Infra\Log\Log;
+
 if (!defined('IN_DOUCO')) {
     die('Hacking attempt');
 }
 
 /**
- * 支付宝三渠道业务日志按日落盘及留存清理。
+ * 支付宝三渠道业务日志及旧日志留存清理。
  */
 class AlipayLog
 {
@@ -24,13 +26,17 @@ class AlipayLog
      */
     public static function write($channel, $text)
     {
-        $dir = rtrim(AOP_SDK_WORK_DIR, '/\\') . '/logs/';
-        if (!is_dir($dir) && !@mkdir($dir, 0777, true) && !is_dir($dir)) {
-            return;
+        $fields = json_decode((string) $text, true);
+        $context = array('gateway' => (string) $channel);
+        if (is_array($fields) && isset($fields['out_trade_no']) && is_string($fields['out_trade_no'])) {
+            $context['payment_sn'] = $fields['out_trade_no'];
         }
-        $file = $dir . 'alipay_business_' . $channel . '_' . date('Y-m-d') . '.log';
-        @file_put_contents($file, date('Y-m-d H:i:s') . '  ' . $text . "\r\n", FILE_APPEND | LOCK_EX);
-        self::cleanIfDue($dir);
+        Log::orderEvent('payment_gateway_request', $context, Log::DEBUG);
+
+        $dir = rtrim(AOP_SDK_WORK_DIR, '/\\') . '/logs/';
+        if (is_dir($dir)) {
+            self::cleanIfDue($dir);
+        }
     }
 
     /**

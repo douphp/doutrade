@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Api\Controller\User;
@@ -81,24 +82,33 @@ class WeixinController extends BaseController
     {
         $appid = Config::get('param.miniprogram_appid', '');
         $appsecret = Config::get('param.miniprogram_appsecret', '');
-        $code = $request->input('code');
+        $code = trim((string) $request->post('code'));
+        if ($code === '') {
+            throw new DomainException(lang('user_weixin_phone_required'));
+        }
 
         $tokenUrl = "https://api.weixin.qq.com/cgi-bin/token?grant_type=client_credential&appid=$appid&secret=$appsecret";
-        $tokenData = json_decode(file_get_contents($tokenUrl, true), true);
+        $tokenData = json_decode((string) Client::get($tokenUrl), true);
         $accessToken = isset($tokenData['access_token']) ? $tokenData['access_token'] : '';
 
-        $callback = json_decode(Client::post("https://api.weixin.qq.com/wxa/business/getuserphonenumber?access_token=$accessToken", array('code' => $code)), true);
+        if ($accessToken === '') {
+            throw new DomainException(lang('user_weixin_phone_failed'));
+        }
+        $callback = json_decode((string) Client::post("https://api.weixin.qq.com/wxa/business/getuserphonenumber?access_token=$accessToken", array('code' => $code)), true);
         if (!is_array($callback)) {
             $callback = array();
         }
 
         $phone = isset($callback['phone_info']['phoneNumber']) ? (string) $callback['phone_info']['phoneNumber'] : '';
-        $phoneToken = '';
-        if ($phone !== '') {
-            $phoneToken = (new VerificationTokenService())->issue(array(
-                'phone' => $phone,
-                'type' => 'weixin_phone',
-            ), 300);
+        if ($phone === '' || !Check::number($phone)) {
+            throw new DomainException(lang('user_weixin_phone_failed'));
+        }
+        $phoneToken = (new VerificationTokenService())->issue(array(
+            'phone' => $phone,
+            'type' => 'weixin_phone',
+        ), 300);
+        if ($phoneToken === '') {
+            throw new DomainException(lang('operation_failed'));
         }
 
         return ApiResponse::success(array(
@@ -117,9 +127,8 @@ class WeixinController extends BaseController
     {
         $group = 'wxlogin';
         $apptype = 'api';
-        $nobind = true;
         $loginidMode = (Config::get('param.loginid_mode') === 'unionid') ? 'unionid' : 'openid';
-        $act = $request->rec('act', 'default');
+        $act = $request->rec('act', 'default', 'post');
 
         if ($this->userAuthService->ipRateLimit((string) $request->ip())) {
             throw new DomainException(lang('login_ip_limit') ?: '操作过于频繁，请稍后再试');
@@ -127,18 +136,18 @@ class WeixinController extends BaseController
 
         $appid = Config::get('param.miniprogram_appid', '');
         $appsecret = Config::get('param.miniprogram_appsecret', '');
-        if (empty($request->input('code'))) {
+        if (empty($request->post('code'))) {
             throw new DomainException('Code获取失败');
         }
 
-        $code = $request->input('code');
+        $code = $request->post('code');
         $url = "https://api.weixin.qq.com/sns/jscode2session?appid=" . $appid . "&secret=" . $appsecret . "&js_code=" . $code . "&grant_type=authorization_code";
         $weixinInfo = Client::get($url);
         $weixinInfo = json_decode($weixinInfo, true);
 
         if (empty($weixinInfo) || empty($weixinInfo['openid']) || empty($weixinInfo['session_key'])) {
             audit()->writeUserLog(0, UserLogAction::LOGIN_FAIL, 0, UserLogDetail::WX_CODE_INVALID);
-            throw new DomainException('请求微信接口失败,appid或私钥不匹配！');
+            throw new DomainException(lang('user_weixin_login_failed'));
         }
 
         $openid = $weixinInfo['openid'];
@@ -149,8 +158,14 @@ class WeixinController extends BaseController
             throw new DomainException('无法获取"unionid"，请联系管理员');
         }
 
+        $wxUserId = DB::table('user_sns')->where('group', $group)->where('apptype', $apptype)->where('openid', $openid)->value('user_id');
+        $user = $wxUserId ? DB::table('user')->where('id', $wxUserId)->find() : null;
+        if ($act === 'preload') {
+            return ApiResponse::success(array('phone_exist' => !empty($user['mobile']) ? 'yes' : 'no'));
+        }
+
         // 只信 getPhone 服务端签发的短时 phone_token；裸 phone 参数一律忽略
-        $phoneToken = (string) $request->input('phone_token', '');
+        $phoneToken = (string) $request->post('phone_token', '');
         $phone = null;
         if ($phoneToken !== '') {
             $phonePayload = (new VerificationTokenService())->verify($phoneToken);
@@ -164,17 +179,12 @@ class WeixinController extends BaseController
         }
         $sns = array('openid' => $openid, 'unionid' => $unionid, 'nickname' => '微信用户');
 
-        $wxUserId = DB::table('user_sns')->where('group', $group)->where('apptype', $apptype)->where('openid', $openid)->value('user_id');
-        $user = DB::table('user')->where('id', $wxUserId)->find();
+        if ($phone === null && ($phoneToken !== '' || empty($user['mobile']))) {
+            throw new DomainException(lang('user_weixin_phone_required'));
+        }
 
         if ($user) {
             $this->assertLoginAllowed($user);
-
-            if ($user['mobile'] && $act === 'preload') {
-                return ApiResponse::success(array(
-                    'phone_exist' => 'yes',
-                ));
-            }
 
             DB::beginTransaction();
             try {
@@ -204,10 +214,6 @@ class WeixinController extends BaseController
                 audit()->writeUserLog($user['id'], UserLogAction::LOGIN_FAIL, 0, UserLogDetail::WX_LOGIN_EXCEPTION);
                 throw new DomainException('登录失败，请重试');
             }
-        }
-
-        if ($act === 'preload') {
-            return ApiResponse::success(array('phone_exist' => 'no'));
         }
 
         if ($loginidMode === 'unionid') {
@@ -311,78 +317,74 @@ class WeixinController extends BaseController
             }
         }
 
-        if ($nobind) {
-            DB::beginTransaction();
-            try {
-                $userSn = user() ? user()->randUserSn() : '';
-                $password = \Dou\Core\Service\User\UserPasswordService::createGeneratedPassword();
-                $addTime = date('Y-m-d H:i:s');
-                $email = $userSn . '@weixin.login';
+        DB::beginTransaction();
+        try {
+            $userSn = user() ? user()->randUserSn() : '';
+            $password = \Dou\Core\Service\User\UserPasswordService::createGeneratedPassword();
+            $addTime = date('Y-m-d H:i:s');
+            $email = $userSn . '@weixin.login';
 
-                // 推广分销：扫码进入 login_weixin 自动建号时，
-                // 写入由小程序透传的 promotion_user_sn 对应的 direct_user_id / indirect_user_id
-                $lineage = user()
-                    ? user()->resolvePromotionLineage($request->input('promotion_user_sn'))
-                    : array('direct_user_id' => 0, 'indirect_user_id' => 0);
+            // 推广分销：扫码进入 login_weixin 自动建号时，
+            // 写入由小程序透传的 promotion_user_sn 对应的 direct_user_id / indirect_user_id
+            $lineage = user()
+                ? user()->resolvePromotionLineage($request->post('promotion_user_sn'))
+                : array('direct_user_id' => 0, 'indirect_user_id' => 0);
 
-                if (DB::table('user')->data(array(
-                    'user_sn' => $userSn,
-                    'mobile' => Str::nullIfEmpty($phone),
-                    'email' => Str::nullIfEmpty($email),
-                    'password' => $password,
-                    'nickname' => $sns['nickname'],
-                    'direct_user_id' => $lineage['direct_user_id'],
-                    'indirect_user_id' => $lineage['indirect_user_id'],
+            if (DB::table('user')->data(array(
+                'user_sn' => $userSn,
+                'mobile' => Str::nullIfEmpty($phone),
+                'email' => Str::nullIfEmpty($email),
+                'password' => $password,
+                'nickname' => $sns['nickname'],
+                'direct_user_id' => $lineage['direct_user_id'],
+                'indirect_user_id' => $lineage['indirect_user_id'],
+                'created_at' => $addTime,
+            ))->insert()) {
+                $newUser = DB::table('user')->where('email', $email)->find();
+                if (is_array($newUser) && $phone !== null && (string) $phone !== '') {
+                    $this->contactQuery->upsertDefaultContact((int) $newUser['id'], array('phone' => (string) $phone));
+                }
+                if (DB::table('user_sns')->data(array(
+                    'user_id' => $newUser['id'],
+                    'group' => $group,
+                    'openid' => $sns['openid'],
+                    'unionid' => $sns['unionid'],
+                    'apptype' => $apptype,
                     'created_at' => $addTime,
                 ))->insert()) {
-                    $newUser = DB::table('user')->where('email', $email)->find();
-                    if (is_array($newUser) && $phone !== null && (string) $phone !== '') {
-                        $this->contactQuery->upsertDefaultContact((int) $newUser['id'], array('phone' => (string) $phone));
-                    }
-                    if (DB::table('user_sns')->data(array(
-                        'user_id' => $newUser['id'],
-                        'group' => $group,
-                        'openid' => $sns['openid'],
-                        'unionid' => $sns['unionid'],
-                        'apptype' => $apptype,
-                        'created_at' => $addTime,
-                    ))->insert()) {
-                        $loginCount = $newUser['login_count'] + 1;
-                        DB::table('user')->where('id', $newUser['id'])->data(array(
-                            'login_count' => $loginCount,
-                        ))->update();
+                    $loginCount = $newUser['login_count'] + 1;
+                    DB::table('user')->where('id', $newUser['id'])->data(array(
+                        'login_count' => $loginCount,
+                    ))->update();
 
-                        DB::commit();
+                    DB::commit();
 
-                        // 登记分销关系树（直推及其上级链，无限级；返利仍硬封顶 2 级）
-                        $this->userService->recordPromotionRelation((int) $newUser['id'], (int) $lineage['direct_user_id']);
+                    // 登记分销关系树（直推及其上级链，无限级；返利仍硬封顶 2 级）
+                    $this->userService->recordPromotionRelation((int) $newUser['id'], (int) $lineage['direct_user_id']);
 
-                        $payload = array();
-                        $payload['user']['user_id'] = $newUser['id'];
-                        $payload['user']['token'] = $this->apiTokenService->issue((int) $newUser['id'], (string) $request->ip());
-                        $payload['dou']['auth']['is_work'] = $this->userService->isWork((int) $newUser['id']);
+                    $payload = array();
+                    $payload['user']['user_id'] = $newUser['id'];
+                    $payload['user']['token'] = $this->apiTokenService->issue((int) $newUser['id'], (string) $request->ip());
+                    $payload['dou']['auth']['is_work'] = $this->userService->isWork((int) $newUser['id']);
 
-                        audit()->writeUserLog($newUser['id'], UserLogAction::LOGIN_SUCCESS, 1, UserLogDetail::WX_REGISTER);
-                        return ApiResponse::success($payload);
-                    }
-
-                    DB::rollback();
-                    throw new DomainException('无法完成账号与小程序绑定，请联系管理员');
+                    audit()->writeUserLog($newUser['id'], UserLogAction::LOGIN_SUCCESS, 1, UserLogDetail::WX_REGISTER);
+                    return ApiResponse::success($payload);
                 }
 
                 DB::rollback();
-                throw new DomainException('无法生成账号信息，请联系管理员');
-            } catch (\Dou\Core\Web\Http\HttpResponseException $e) {
-                throw $e;
-            } catch (DomainException $e) {
-                throw $e;
-            } catch (\Exception $e) {
-                DB::rollback();
-                throw new DomainException('注册失败，请重试');
+                throw new DomainException('无法完成账号与小程序绑定，请联系管理员');
             }
-        }
 
-        return ApiResponse::success(array('sns' => $sns));
+            DB::rollback();
+            throw new DomainException('无法生成账号信息，请联系管理员');
+        } catch (\Dou\Core\Web\Http\HttpResponseException $e) {
+            throw $e;
+        } catch (DomainException $e) {
+            throw $e;
+        } catch (\Exception $e) {
+            DB::rollback();
+            throw new DomainException('注册失败，请重试');
+        }
     }
 
     /**

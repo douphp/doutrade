@@ -3,21 +3,24 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-10-16
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Admin\Service\Backup;
 
+use Dou\Core\Service\Snapshot\RestoreLock;
 use Dou\Admin\Service\Cache\CacheClearService;
 use Dou\Admin\Service\Cloud\UpdateStateService;
 use Dou\Core\Facade\DB;
 use Dou\Core\Facade\Zip;
+use Dou\Core\Infra\Database\DbDumpRestoreCheck;
 use Dou\Core\Service\Snapshot\SnapshotRepository;
 use Dou\Core\Service\Snapshot\SnapshotService;
 use Dou\Core\Service\Upgrade\RunLockService;
@@ -36,8 +39,8 @@ if (!defined('IN_DOUCO')) {
  *   added  模块 / 主题 / 插件域：删除升级包将新增、而快照时尚不存在的文件
  *   db     按 db/ 分卷顺序导入数据库（DB::fnExecute 为全库唯一 SQL 导入入口）
  *   cache  清模板缓存
- * begin() 前先做清单哈希验证（files.zip / 各 db 分卷的 sha256 与 manifest 比对，
- * 任何不符即拒绝还原）；整个还原过程由 {@see MaintenanceModeService} 保持维护模式，
+ * begin() 先做清单哈希和数据库兼容性校验，任何不符即拒绝还原；
+ * 整个还原过程由 {@see MaintenanceModeService} 保持维护模式，
  * 完成 / 中断恢复原值，避免站点长期停留在关闭状态。
  *
  * 独立救援脚本（rescue.php）不走本类：它必须能在框架代码损坏时运行，逻辑自带。
@@ -61,6 +64,9 @@ class RestoreService
     /** @var MaintenanceModeService */
     private $maintenance;
 
+    /** @var bool */
+    private $operationLocked = false;
+
     /**
      * @param string $rootPath 站点根目录
      */
@@ -80,6 +86,12 @@ class RestoreService
      */
     public function begin($dirName)
     {
+        if (!$this->operationLocked) {
+            return $this->withOperationLock(function () use ($dirName) {
+                return $this->begin($dirName);
+            }, array('ok' => false, 'resumed' => false, 'error' => $this->busyMessage()));
+        }
+
         $row = $this->repository->row($dirName);
         if ($row === null) {
             return array('ok' => false, 'resumed' => false, 'error' => $this->t('snapshot_error_not_found', '还原点不存在'));
@@ -100,12 +112,18 @@ class RestoreService
             return array('ok' => false, 'resumed' => false, 'error' => $verifyError);
         }
 
+        $manifest = $row['manifest'];
+        try {
+            $requiresVector = $this->checkDatabaseCompatibility($dir, $manifest);
+        } catch (\RuntimeException $e) {
+            return array('ok' => false, 'resumed' => false, 'error' => $e->getMessage());
+        }
+
         $maintenance = $this->maintenance->enable('restore:' . $dirName);
         if (empty($maintenance['ok'])) {
             return array('ok' => false, 'resumed' => false, 'error' => (string) $maintenance['error']);
         }
 
-        $manifest = $row['manifest'];
         $state = array(
             'dir' => $dirName,
             'scope' => isset($manifest['scope']) ? (string) $manifest['scope'] : '',
@@ -117,6 +135,7 @@ class RestoreService
             'added_pending' => null,
             'db_index' => 0,
             'failed_statements' => 0,
+            'requires_vector' => $requiresVector,
         );
         if (@file_put_contents($dir . 'restore_state.json', json_encode($state), LOCK_EX) === false) {
             return array('ok' => false, 'resumed' => false, 'error' => $this->t('snapshot_error_state_write', '还原状态写入失败（storage/snapshot 不可写）'));
@@ -134,6 +153,12 @@ class RestoreService
      */
     public function step(array $options = array())
     {
+        if (!$this->operationLocked) {
+            return $this->withOperationLock(function () use ($options) {
+                return $this->step($options);
+            }, $this->result(false, false, '', array(), $this->busyMessage()));
+        }
+
         $fileBatch = isset($options['file_batch']) ? max(20, (int) $options['file_batch']) : 500;
         $deleteBatch = isset($options['delete_batch']) ? max(20, (int) $options['delete_batch']) : 300;
         $maxSeconds = isset($options['max_seconds']) ? (int) $options['max_seconds'] : 8;
@@ -153,6 +178,17 @@ class RestoreService
         $state = $this->readState($dir);
         if ($state === null) {
             return $this->result(false, false, '', $logs, $this->t('snapshot_error_no_restore', '没有进行中的还原任务'));
+        }
+        try {
+            if (!array_key_exists('requires_vector', $state)) {
+                $state['requires_vector'] = $this->checkDatabaseCompatibility($dir, $manifest);
+            } elseif ($state['requires_vector']) {
+                // 新请求可能换用数据库连接，续跑前核对本次会话。
+                DbDumpRestoreCheck::requireVectorSupport(array(DB::getFacadeRoot(), 'query'));
+            }
+        } catch (\RuntimeException $e) {
+            $phase = isset($state['phase']) ? (string) $state['phase'] : 'files';
+            return $this->result(false, false, $phase, $logs, $e->getMessage());
         }
 
         while (true) {
@@ -254,6 +290,12 @@ class RestoreService
      */
     public function cleanupStaleStates()
     {
+        if (!$this->operationLocked) {
+            return $this->withOperationLock(function () {
+                return $this->cleanupStaleStates();
+            }, array());
+        }
+
         $cleaned = array();
         $fresh = 0;
         $runLock = null;
@@ -269,7 +311,10 @@ class RestoreService
             }
             $dir = $this->repository->dirPath($dirName);
             $this->appendLog($dir, $this->t('snapshot_log_restore_stale', '还原中断超过 24 小时，已自动放弃（请核查站点内容是否完整）'));
-            @unlink($stateFile);
+            if (!@unlink($stateFile)) {
+                $fresh++;
+                continue;
+            }
             if ($runLock === null) {
                 $runLock = new RunLockService($this->rootPath);
             }
@@ -277,7 +322,7 @@ class RestoreService
             $cleaned[] = $dirName;
         }
 
-        if ($cleaned && $fresh === 0) {
+        if ($fresh === 0 && ($cleaned || $this->maintenance->isOrphaned(self::STALE_SECONDS))) {
             $this->maintenance->restore();
         }
 
@@ -285,20 +330,59 @@ class RestoreService
     }
 
     /**
-     * 放弃还原（清理状态 + 恢复维护模式原值；不清除已还原内容）。
+     * 放弃当前还原并恢复维护前状态。
      *
-     * @param string $dirName
-     * @return void
+     * @param string $dirName 还原点目录名
+     * @return bool 是否已放弃
      */
     public function abandon($dirName)
     {
-        if (!$this->repository->isValidName($dirName)) {
-            return;
+        if (!$this->operationLocked) {
+            return $this->withOperationLock(function () use ($dirName) {
+                return $this->abandon($dirName);
+            }, false);
+        }
+
+        if (!$this->repository->isValidName($dirName) || $this->activeDir() !== $dirName) {
+            return false;
         }
         $dir = $this->repository->dirPath($dirName);
+        if (!@unlink($dir . 'restore_state.json')) {
+            return false;
+        }
         $this->appendLog($dir, '还原任务被放弃');
-        @unlink($dir . 'restore_state.json');
         $this->maintenance->restore();
+        (new RunLockService($this->rootPath))->release('snapshot:' . $dirName);
+        return true;
+    }
+
+    /**
+     * 序列化还原和过期清理。
+     *
+     * @param callable $callback 还原操作
+     * @param mixed $busy 繁忙时返回值
+     * @return mixed 还原结果
+     */
+    private function withOperationLock($callback, $busy)
+    {
+        return RestoreLock::run($this->rootPath, LOCK_EX, function () use ($callback) {
+            $this->operationLocked = true;
+            try {
+                return $callback();
+            } finally {
+                $this->operationLocked = false;
+            }
+        }, $busy);
+    }
+
+    /**
+     * 返回还原操作繁忙提示。
+     *
+     * @return string 本地化提示
+     */
+    private function busyMessage()
+    {
+        return $this->t('snapshot_error_restore_busy', '已有未完成的还原任务，请先完成或等待其结束');
     }
 
     /**
@@ -510,8 +594,25 @@ class RestoreService
         if (!is_file($file)) {
             throw new \RuntimeException($this->t('snapshot_error_db_missing', '数据库分卷缺失：') . $name);
         }
-        $sql = (string) file_get_contents($file);
-        if (DB::fnExecute($sql) === false) {
+        $sql = @file_get_contents($file);
+        if ($sql === false) {
+            throw new \RuntimeException('无法读取数据库分卷：' . $name);
+        }
+        $requiresVector = !empty($state['requires_vector']);
+        if (DB::fnExecute($sql, $requiresVector) === false) {
+            if ($requiresVector) {
+                $error = '还原已中止，数据库分卷 ' . $name . ' 执行失败：' . DB::getImportFirstError();
+                if (preg_match('/^(.+\.sql)\.\d{20}\.sql$/D', $name, $firstPart)) {
+                    // 续卷可能已写入部分数据，重试时从本表首卷重新建表。
+                    $firstIndex = array_search($firstPart[1], array_column($dbFiles, 'name'), true);
+                    if ($firstIndex !== false) {
+                        $state['db_index'] = $firstIndex;
+                        $this->saveState($dir, $state);
+                    }
+                }
+                $this->appendLog($dir, $error);
+                throw new \RuntimeException($error);
+            }
             $failed = (int) DB::getImportFailedCount();
             $state['failed_statements'] = (int) $state['failed_statements'] + $failed;
             $logs[] = sprintf($this->t('snapshot_log_restore_db_failed', '分卷 %1$s 有 %2$d 条语句失败'), $name, $failed);
@@ -614,6 +715,23 @@ class RestoreService
         }
 
         return '';
+    }
+
+    /**
+     * 检查还原点的数据库分卷是否需要向量能力，以及目标连接是否支持。
+     *
+     * @param string $dir 还原点目录
+     * @param array $manifest 还原点清单
+     * @return bool 是否包含向量数据或结构
+     */
+    protected function checkDatabaseCompatibility($dir, array $manifest)
+    {
+        $files = array();
+        foreach ((array) (isset($manifest['db_files']) ? $manifest['db_files'] : array()) as $dbFile) {
+            $files[] = $dir . 'db/' . basename((string) $dbFile['name']);
+        }
+
+        return $files && DbDumpRestoreCheck::inspect($files, array(DB::getFacadeRoot(), 'query'));
     }
 
     /**

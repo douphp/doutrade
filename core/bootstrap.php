@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 if (!defined('IN_DOUCO')) {
     die('Hacking attempt');
@@ -36,13 +37,40 @@ if (!file_exists(STORAGE_PATH . 'state/install.lock')
     if ($script === '' && isset($_SERVER['PHP_SELF'])) {
         $script = str_replace('\\', '/', $_SERVER['PHP_SELF']);
     }
-    $onInstall = $script !== '' && preg_match('#/install(/|$)#', $script);
-    if (!$onInstall && isset($_SERVER['REQUEST_URI'])) {
-        $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
-        $onInstall = is_string($path) && preg_match('#/install(/|$)#', $path);
+    // 入口脚本相对站点根的文件路径（如 index.php、admin/index.php）：
+    // 既用于判断当前是否已位于安装向导，也用于精确推导站点根的 URL 路径。
+    $scriptRelative = '';
+    $scriptFile = isset($_SERVER['SCRIPT_FILENAME']) ? str_replace('\\', '/', $_SERVER['SCRIPT_FILENAME']) : '';
+    $rootPath = rtrim(str_replace('\\', '/', ROOT_PATH), '/');
+    if ($scriptFile !== '' && stripos($scriptFile, $rootPath . '/') === 0) {
+        $scriptRelative = substr($scriptFile, strlen($rootPath) + 1);
     }
+
+    // 只有当前入口脚本就是本站 install/ 下的脚本时才算在安装向导中；
+    // 不能匹配 URL 中任意 install 段，否则上级目录名为 install 时会被误判为已安装入口。
+    $onInstall = $scriptRelative !== '' && strpos($scriptRelative, 'install/') === 0;
     if (!$onInstall) {
-        header('Location: ' . (preg_match('#/(admin|api)(/|$)#', $script) ? '../install/index.php' : 'install/index.php'));
+        // 安装向导固定在站点根，须用根相对路径跳转：按当前 URL 相对拼接时，
+        // 伪静态深链接（如 /article/1.html）会被浏览器解析成 /article/install/index.php。
+        // 站点可安装在任意层级子目录，根路径不能按固定目录层级截断，
+        // 改为从 SCRIPT_NAME 中精确剥离入口脚本的相对路径。
+        $basePath = '';
+        if ($script !== '') {
+            if ($scriptRelative !== '') {
+                $scriptSuffix = '/' . $scriptRelative;
+                if (substr($script, -strlen($scriptSuffix)) === $scriptSuffix) {
+                    $basePath = substr($script, 0, -strlen($scriptSuffix));
+                }
+            }
+            if ($basePath === '') {
+                // 无法匹配入口脚本位置时退化为仅剥离文件名，保留当前目录层级
+                $basePath = preg_replace('#/index\.php$#', '', $script);
+                if ($basePath === $script) {
+                    $basePath = rtrim(str_replace('\\', '/', dirname($script)), '/');
+                }
+            }
+        }
+        header('Location: ' . $basePath . '/install/index.php');
         exit();
     }
 }
@@ -109,8 +137,8 @@ require_once(CORE_PATH . 'autoload.php');
 // 判断传输协议。
 // 须在 autoload 之后：复用 Request::isSecureServer()，保证 HTTP 常量与 Request::isSecure()
 // 结论一致。仅采信服务器自身变量（HTTPS / SERVER_PORT / REQUEST_SCHEME）；X-Forwarded-Proto
-// 等转发头由客户端可伪造，仅当 REMOTE_ADDR 命中 config/security.php 的
-// security.trusted_proxies（反代 / CDN 终止 TLS 场景）时才采信。
+// 等转发头由客户端可伪造，仅当连接来自回环地址（本机反代，如 nginx → 127.0.0.1:80）或
+// REMOTE_ADDR 命中 config/security.php 的 security.trusted_proxies（反代 / CDN 终止 TLS）时才采信。
 $trustedProxies = array();
 if (file_exists($securityConfigFile = CONFIG_PATH . 'security.php')) {
     $securityConfig = include $securityConfigFile;

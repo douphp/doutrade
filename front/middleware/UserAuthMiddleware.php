@@ -3,16 +3,22 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Front\Middleware;
+
+use Dou\Core\Domain\User\UserStatus;
+use Dou\Core\Facade\DB;
+use Dou\Core\Facade\Session;
+use Dou\Front\Controller\Geo\GeoController;
 
 use Dou\Core\Foundation\Api\ApiCodes;
 use Dou\Core\Foundation\Middleware\AbstractUserAuthMiddleware;
@@ -51,7 +57,51 @@ class UserAuthMiddleware extends AbstractUserAuthMiddleware
             return array('ok' => false);
         }
 
-        return $auth->resolveUserContext();
+        $request = request();
+        if ($request->routeModule() === 'geo' && ($delegation = Session::arr(GeoController::DELEGATION))) {
+            $sub = $request->routeSub();
+            $action = $request->routeAction();
+            $workbench = array('user', 'profile', 'keyword', 'knowledge', 'image', 'template',
+                'article', 'check', 'site', 'report', 'analysis', 'fact', 'package');
+            if ((in_array($sub, $workbench, true) && !($sub === 'package' && $action === 'subscribe'))
+                || ($sub === '' && in_array($action, array('exit_enter', 'exitenter'), true))) {
+                return $this->resolveDelegation($delegation);
+            }
+        }
+
+        return $auth->requestContext();
+    }
+
+    /**
+     * 仅为本次 GEO 工作台请求装配委托会员身份。
+     *
+     * @param array $delegation 委托会话
+     * @return array 请求身份上下文
+     */
+    private function resolveDelegation(array $delegation)
+    {
+        if ((int) $delegation['expires'] <= time()) {
+            Session::del(GeoController::DELEGATION);
+            return array('ok' => false);
+        }
+
+        $row = DB::table('user')->where('id', (int) $delegation['user_id'])->find();
+        if (!$row || UserStatus::normalize($row['status']) !== UserStatus::ACTIVE) {
+            Session::del(GeoController::DELEGATION);
+            return array('ok' => false);
+        }
+
+        $field = !empty($row['email']) ? 'email' : 'mobile';
+
+        return array(
+            'ok' => true,
+            'row' => $row,
+            'field' => $field,
+            'userProfile' => user()->buildUserProfile($row, $field),
+            'userId' => (int) $row['id'],
+            'work' => array(),
+            'workId' => 0,
+        );
     }
 
     /**
@@ -77,15 +127,18 @@ class UserAuthMiddleware extends AbstractUserAuthMiddleware
     protected function rejectUnauthenticated()
     {
         $message = lang_has('login_timeout') ? (string) lang('login_timeout') : 'Unauthorized';
-        $loginUrl = route('user.login');
-
-        if (request()->input('from') === 'js') {
+        $request = request();
+        $returnUrl = in_array($request->method(), array('GET', 'HEAD'), true)
+            ? $request->server('REQUEST_URI', '') : $request->header('Referer', '');
+        if (!$returnUrl) {
+            $returnUrl = route('user');
+        }
+        $loginUrl = route('user.login', array(), array('query' => array('return_url' => $returnUrl)));
+        if ($request->wantsJson() || $request->input('from') === 'js') {
             ApiResponse::throwError(ApiCodes::UNAUTHORIZED, $message, array(), 401, array('jump_url' => $loginUrl));
         }
 
-        $current = HTTP . $_SERVER['HTTP_HOST'] . $_SERVER['REQUEST_URI'];
-        $glue = (strpos($loginUrl, '?') !== false) ? '&' : '?';
-        throw new HttpResponseException(redirect($loginUrl . $glue . 'redirect=' . urlencode($current)));
+        throw new HttpResponseException(redirect($loginUrl));
     }
 
     /**

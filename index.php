@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 define('IN_DOUCO', true);
 
@@ -19,15 +20,21 @@ use Dou\Core\Facade\Route;
 use Dou\Core\Foundation\Exception\DomainException;
 use Dou\Core\Foundation\Exception\RedirectException;
 use Dou\Core\Foundation\Exception\SiteDebugExceptionRenderer;
+use Dou\Core\Service\System\AdminDirRelocationService;
 use Dou\Core\Web\Http\ApiResponse;
 use Dou\Core\Web\Http\HttpResponseException;
 use Dou\Core\Web\Http\Response;
+
+$frontRequest = request();
+if ($frontRequest->query(AdminDirRelocationService::QUERY_KEY) !== null) {
+    AdminDirRelocationService::handle($frontRequest)->send();
+    exit;
+}
 
 Route::setDelegate(new \Dou\Front\Foundation\Routing\Router());
 
 // HTTP 边界路由预处理：剥语言前缀写入 Request（Init::boot 之前需要语言信息），
 // route 字符串仅经 Request 流转，业务层不直接读 $_GET/$_REQUEST 中的 route。
-$frontRequest = request();
 $frontRoute = \Dou\Front\Foundation\Routing\LangPrefixParser::parse(isset($_GET['route']) ? (string) $_GET['route'] : '');
 $frontRequest->setRouteLangSign($frontRoute['langSign']);
 $frontRequest->setRouteString($frontRoute['routeString']);

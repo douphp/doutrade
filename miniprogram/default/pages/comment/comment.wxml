@@ -45,11 +45,11 @@
        <!-- FileBox -->
        <view id="galleryFile" class="fileBox">
         <view class="fileAdd">
-         <view class="li btnFile" data-item_id="{{item.id}}" bindtap="filebox">点击上传</view>
+         <view class="li btnFile" data-item_id="{{item.id}}" data-module="comment" bindtap="filebox">点击上传</view>
         </view>
         <view class="fileList">
-         <view class="li" wx:for="{{html_file_list}}" wx:for-item="gallery" wx:key="g">
-          <image src="{{gallery.file}}" class="img" /><text data-number="{{gallery.number}}" data-item_id="{{item.id}}" bindtap="fileDel" class="del">X</text>
+         <view class="li" wx:for="{{img_list}}" wx:for-item="gallery" wx:key="number">
+          <image src="{{gallery.file}}" class="img" /><text data-number="{{gallery.number}}" data-item_id="{{item.id}}" data-module="comment" bindtap="fileDel" class="del">X</text>
          </view>
         </view>
        </view>
@@ -62,7 +62,7 @@
       <input hidden="true" name="module" value="{{item.module}}" />
       <input hidden="true" name="item_id" value="{{item.item_id}}" />
       <input hidden="true" name="anonymous" value="{{anonymous}}" />
-      <button class="btn" formType="submit">{{lang.btn_submit}}</button>
+      <button class="btn" formType="submit" disabled="{{!galleryReady || galleryBusy || gallerySubmitting}}" loading="{{galleryBusy || gallerySubmitting}}">{{lang.btn_submit}}</button>
       <view class="agree-box">
        <checkbox-group bindchange="anonymous">
         <label class="agree">

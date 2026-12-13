@@ -4,7 +4,7 @@
 -- DATE : 2026-11-17 13:33:31
 -- MYSQL SERVER VERSION : 5.7.44-log
 -- PHP VERSION : 8.2.30
--- DouPHP VERSION : v2.0 Release 20261116
+-- DouPHP VERSION : v2.0 Release 20261212
 
 DROP TABLE IF EXISTS `dou_admin`;
 CREATE TABLE `dou_admin` (
@@ -8672,12 +8672,12 @@ INSERT INTO dou_config VALUES('73','site_theme','trade','hidden','','');
 INSERT INTO dou_config VALUES('74','miniprogram_code','default','hidden','','');
 INSERT INTO dou_config VALUES('75','build_date','1744210728','hidden','','');
 INSERT INTO dou_config VALUES('76','update_number','a:5:{s:6:\"update\";i:0;s:5:\"patch\";i:0;s:6:\"module\";i:0;s:6:\"plugin\";i:0;s:5:\"theme\";i:0;}','hidden','','');
-INSERT INTO dou_config VALUES('77','update_date','a:4:{s:6:\"system\";a:2:{s:6:\"update\";s:8:\"20261116\";s:5:\"patch\";s:8:\"20261116\";}s:6:\"module\";a:15:{s:7:\"article\";s:8:\"20261116\";s:7:\"product\";s:8:\"20261116\";s:6:\"plugin\";s:8:\"20261116\";s:4:\"user\";s:8:\"20261116\";s:8:\"language\";s:8:\"20261116\";s:9:\"attribute\";s:8:\"20261116\";s:7:\"comment\";s:8:\"20261116\";s:9:\"aftersale\";s:8:\"20261116\";s:9:\"favorites\";s:8:\"20261116\";s:5:\"point\";s:8:\"20261116\";s:6:\"coupon\";s:8:\"20261116\";s:5:\"order\";s:8:\"20261116\";s:4:\"area\";s:8:\"20261116\";s:5:\"email\";s:8:\"20261116\";s:5:\"brand\";s:8:\"20261116\";}s:5:\"theme\";a:0:{}s:6:\"plugin\";a:5:{s:6:\"paypal\";s:8:\"20261115\";s:11:\"lianlianpay\";s:8:\"20261115\";s:7:\"express\";s:8:\"20261115\";s:6:\"google\";s:8:\"20261115\";s:6:\"amazon\";s:8:\"20261115\";}}','hidden','','');
+INSERT INTO dou_config VALUES('77','update_date','a:4:{s:6:\"system\";a:2:{s:6:\"update\";s:8:\"20261212\";s:5:\"patch\";s:8:\"20261212\";}s:6:\"module\";a:15:{s:7:\"article\";s:8:\"20261212\";s:7:\"product\";s:8:\"20261212\";s:6:\"plugin\";s:8:\"20261212\";s:4:\"user\";s:8:\"20261212\";s:8:\"language\";s:8:\"20261212\";s:9:\"attribute\";s:8:\"20261212\";s:7:\"comment\";s:8:\"20261212\";s:9:\"aftersale\";s:8:\"20261212\";s:9:\"favorites\";s:8:\"20261212\";s:5:\"point\";s:8:\"20261212\";s:6:\"coupon\";s:8:\"20261212\";s:5:\"order\";s:8:\"20261212\";s:4:\"area\";s:8:\"20261212\";s:5:\"email\";s:8:\"20261212\";s:5:\"brand\";s:8:\"20261212\";}s:5:\"theme\";a:0:{}s:6:\"plugin\";a:5:{s:6:\"paypal\";s:8:\"20261115\";s:11:\"lianlianpay\";s:8:\"20261115\";s:7:\"express\";s:8:\"20261115\";s:6:\"google\";s:8:\"20261115\";s:6:\"amazon\";s:8:\"20261115\";}}','hidden','','');
 INSERT INTO dou_config VALUES('78','file_update_time','1744686366','hidden','','');
 INSERT INTO dou_config VALUES('79','cloud_account','','hidden','','');
 INSERT INTO dou_config VALUES('80','hash_code','01d62b279873edb30470ecf34306691c','hidden','','');
-INSERT INTO dou_config VALUES('81','module_version','a:15:{s:5:\"brand\";s:8:\"20261116\";s:5:\"email\";s:8:\"20261116\";s:4:\"area\";s:8:\"20261116\";s:6:\"coupon\";s:8:\"20261116\";s:9:\"favorites\";s:8:\"20261116\";s:9:\"attribute\";s:8:\"20261116\";s:5:\"point\";s:8:\"20261116\";s:8:\"language\";s:8:\"20261116\";s:7:\"comment\";s:8:\"20261116\";s:9:\"aftersale\";s:8:\"20261116\";s:5:\"order\";s:8:\"20261116\";s:4:\"user\";s:8:\"20261116\";s:6:\"plugin\";s:8:\"20261116\";s:7:\"product\";s:8:\"20261116\";s:7:\"article\";s:8:\"20261116\";}','hidden','','');
-INSERT INTO dou_config VALUES('82','douphp_version','v2.0 Release 20261116','hidden','','');
+INSERT INTO dou_config VALUES('81','module_version','a:15:{s:5:\"brand\";s:8:\"20261212\";s:5:\"email\";s:8:\"20261212\";s:4:\"area\";s:8:\"20261212\";s:6:\"coupon\";s:8:\"20261212\";s:9:\"favorites\";s:8:\"20261212\";s:9:\"attribute\";s:8:\"20261212\";s:5:\"point\";s:8:\"20261212\";s:8:\"language\";s:8:\"20261212\";s:7:\"comment\";s:8:\"20261212\";s:9:\"aftersale\";s:8:\"20261212\";s:5:\"order\";s:8:\"20261212\";s:4:\"user\";s:8:\"20261212\";s:6:\"plugin\";s:8:\"20261212\";s:7:\"product\";s:8:\"20261212\";s:7:\"article\";s:8:\"20261212\";}','hidden','','');
+INSERT INTO dou_config VALUES('82','douphp_version','v2.1 Release 20261212','hidden','','');
 
 DROP TABLE IF EXISTS `dou_coupon`;
 CREATE TABLE `dou_coupon` (

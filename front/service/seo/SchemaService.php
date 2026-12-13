@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Front\Service\Seo;
@@ -111,6 +112,12 @@ class SchemaService extends BaseService
             return '';
         }
 
+        // 站内搜索真实入口：伪静态为 /search?q=，否则为 /?route=search&q=
+        // 手工拼接而非 route()，避免 {search_term_string} 被 URL 编码
+        $searchTarget = Config::get('site.rewrite', false)
+            ? rtrim(HOME_URL, '/') . '/search?q={search_term_string}'
+            : rtrim(HOME_URL, '/') . '/?route=search&q={search_term_string}';
+
         $schema = array(
             '@context' => 'https://schema.org',
             '@type' => 'WebSite',
@@ -118,7 +125,7 @@ class SchemaService extends BaseService
             'url' => HOME_URL,
             'potentialAction' => array(
                 '@type' => 'SearchAction',
-                'target' => HOME_URL . '?s={search_term_string}',
+                'target' => $searchTarget,
                 'query-input' => 'required name=search_term_string'
             )
         );
@@ -195,7 +202,7 @@ class SchemaService extends BaseService
             $schema['image'] = $image_list;
         }
 
-        $schema['sku'] = (string) $product['id'];
+        $schema['sku'] = !empty($product['model']) ? (string) $product['model'] : (string) $product['id'];
 
         if (!empty($product['brand'])) {
             $schema['brand'] = array(
@@ -216,7 +223,7 @@ class SchemaService extends BaseService
             '@type' => 'Offer',
             'price' => currency()->fromBase($price),
             'priceCurrency' => $this->getCurrency(),
-            'availability' => 'https://schema.org/InStock',
+            'availability' => !empty($product['stock']) ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
             'url' => route('product.show', ['id' => $product['id']])
         );
 

@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Core\Service\Aftersale;
@@ -80,7 +81,9 @@ class AftersaleItemQuery extends BaseService
             $orderItemId = (int) $row['id'];
             $total = (int) $row['item_number'];
             $unitPrice = Num::toFloatOrZero(isset($row['currency_sale_price']) ? $row['currency_sale_price'] : 0);
-            $gross = round($unitPrice * $total, 2);
+            $gross = isset($row['currency_row_amount']) && !empty($order['currency_code'])
+                ? round((float) $row['currency_row_amount'], 2)
+                : round($unitPrice * $total, 2);
             $grossMap[$orderItemId] = $gross;
             $totalGross += $gross;
         }
@@ -101,35 +104,16 @@ class AftersaleItemQuery extends BaseService
             }
         }
 
-        // 按行商品总额占比分摊优惠，末行承接尾差（避免逐行四舍五入导致合计偏差）
+        // 按累计商品金额分摊优惠，每行只取两次累计值的差，尾差不会集中超过单行金额。
         $discountMap = array();
         $allocated = 0.0;
-        $lastPositiveId = 0;
+        $cumulativeGross = 0.0;
         foreach ((array) $orderItems as $row) {
             $orderItemId = (int) $row['id'];
-            if ($grossMap[$orderItemId] > 0) {
-                $lastPositiveId = $orderItemId;
-            }
-        }
-        foreach ((array) $orderItems as $row) {
-            $orderItemId = (int) $row['id'];
-            $gross = $grossMap[$orderItemId];
-            $discount = 0.0;
-            if ($totalDiscount > 0 && $totalGross > 0 && $gross > 0) {
-                if ($orderItemId === $lastPositiveId) {
-                    $discount = round($totalDiscount - $allocated, 2);
-                } else {
-                    $discount = round($totalDiscount * $gross / $totalGross, 2);
-                }
-                if ($discount < 0) {
-                    $discount = 0.0;
-                }
-                if ($discount > $gross) {
-                    $discount = $gross;
-                }
-            }
-            $discountMap[$orderItemId] = $discount;
-            $allocated = round($allocated + $discount, 2);
+            $cumulativeGross += $grossMap[$orderItemId];
+            $cumulativeDiscount = $totalGross > 0 ? round($totalDiscount * $cumulativeGross / $totalGross, 2) : 0.0;
+            $discountMap[$orderItemId] = round($cumulativeDiscount - $allocated, 2);
+            $allocated = $cumulativeDiscount;
         }
 
         $result = array();

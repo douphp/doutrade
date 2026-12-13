@@ -3,7 +3,6 @@
 <view class="body">
  <view class="wrap">
   <view class="aftersale">
-   <form bindsubmit="aftersaleApply">
     <view class="form-basic">
      <view class="dl">
       <view class="dt">{{lang.aftersale_aftersale_sn}}</view>
@@ -54,38 +53,57 @@
        </view>
       </view>
      </view>
-     <view class="dl">
+     <view class="dl" wx:if="{{!buyer}}">
       <view class="dt">{{lang.aftersale_user}}</view>
       <view class="dd"> {{aftersale.user.user_sn}} | {{aftersale.user.email}}</view>
      </view>
-     <block wx:if="aftersale.is_handle">
-      <view class="dl">
-       <view class="dt">{{lang.aftersale_aftersale_money}}</view>
-       <view class="dd">
-        <input name="aftersale_money" type="digit" class="input" placeholder="如果有退款，输入退款金额" />
-       </view>
-      </view>
-      <view class="dl">
-       <view class="dt">{{lang.aftersale_handle_record}}</view>
-       <view class="dd">
-        <textarea name="handle_record" cols="60" rows="5" class="text-area" value="{{aftersale.handle_record}}" placeholder="输入处理意见" />
-       </view>
+     <view class="dl">
+      <view class="dt">{{lang.aftersale_apply_amount}}</view>
+      <view class="dd">{{aftersale.apply_amount_format}}</view>
+     </view>
+     <view class="dl" wx:if="{{aftersale.return_info}}">
+      <view class="dt">{{lang.aftersale_return_info}}</view>
+      <view class="dd">{{aftersale.return_info.shipping_company}} {{aftersale.return_info.tracking_no}}</view>
+     </view>
+     <block wx:if="{{buyer}}">
+      <form wx:if="{{aftersale.can_return_ship}}" bindsubmit="returnShip">
+       <input name="shipping_company" class="input" placeholder="{{lang.aftersale_return_company}}" />
+       <input name="tracking_no" class="input" placeholder="{{lang.aftersale_return_sn}}" />
+       <button class="btn" formType="submit" disabled="{{submitting}}">{{lang.aftersale_return_ship}}</button>
+      </form>
+      <button wx:if="{{aftersale.can_cancel}}" class="btn" bindtap="cancelApply" disabled="{{submitting}}">{{lang.aftersale_cancel}}</button>
+      <view class="dl" wx:for="{{aftersale.timeline}}" wx:for-item="entry" wx:key="index">
+       <view class="dt">{{entry.created_at}}</view>
+       <view class="dd">{{entry.operator}} {{entry.to}} {{entry.note}}</view>
       </view>
      </block>
      <block wx:else>
       <view class="dl">
        <view class="dt">{{lang.aftersale_handle_record}}</view>
-       <view class="dd"> <text class="cRed">（退款{{aftersale.aftersale_money_format}}）</text><text class="text">{{aftersale.handle_record}}</text></view>
+       <view class="dd">{{aftersale.handle_record}}</view>
       </view>
+      <view class="dl" wx:if="{{aftersale.can_approve || aftersale.can_reject}}">
+       <view class="dt">{{lang.aftersale_handle_record}}</view>
+       <view class="dd">
+        <textarea class="text-area" bindinput="noteInput" />
+       </view>
+      </view>
+      <form wx:if="{{aftersale.can_approve}}" bindsubmit="approve">
+       <input wx:if="{{!aftersale.whole_order}}" name="aftersale_money" type="digit" class="input" value="{{aftersale.aftersale_money}}" placeholder="{{lang.aftersale_approved_amount}}" />
+       <button class="btn" formType="submit" disabled="{{submitting}}">{{lang.aftersale_approve}}</button>
+      </form>
+      <button wx:if="{{aftersale.can_reject}}" class="btn" bindtap="merchantAction" data-action="reject" disabled="{{submitting}}">{{lang.aftersale_reject}}</button>
+      <button wx:if="{{aftersale.can_receive}}" class="btn" bindtap="merchantAction" data-action="receive" disabled="{{submitting}}">{{lang.aftersale_receive}}</button>
+      <button wx:if="{{aftersale.can_dispatch}}" class="btn" bindtap="merchantAction" data-action="dispatch" disabled="{{submitting}}">{{lang.aftersale_dispatch_refund}}</button>
+      <view class="dl" wx:for="{{aftersale.pending_refunds}}" wx:for-item="refund" wx:key="refund_sn">
+       <view class="dt">{{refund.channel}} {{refund.amount_format}}</view>
+       <view class="dd">
+        <button class="btn" bindtap="merchantAction" data-action="confirm_refund" data-refund-sn="{{refund.refund_sn}}" disabled="{{submitting}}">{{lang.aftersale_confirm_gateway_refund}}</button>
+       </view>
+      </view>
+      <button wx:if="{{aftersale.pending_refunds.length}}" class="btn" bindtap="merchantAction" data-action="fail_refund" disabled="{{submitting}}">{{lang.aftersale_fail_gateway_refund}}</button>
      </block>
-     <view class="dl">
-      <view class="dd">
-       <input type="text" name="id" value="{{aftersale.id}}" hidden="true" />
-       <button class="btn" formType="submit">{{lang.btn_submit}}</button>
-      </view>
-     </view>
     </view>
-   </form>
   </view>
  </view>
 </view>

@@ -1,13 +1,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 /*
@@ -147,17 +148,56 @@ p.cue {
 .pr {
   padding-right: 10px;
 }
-.mb-10 {
-  margin-bottom: 10px;
+.ml-10 {
+  margin-left: 10px;
 }
-.mb-20 {
-  margin-bottom: 20px;
+.ml-20 {
+  margin-left: 20px;
+}
+.ml-30 {
+  margin-left: 30px;
+}
+.ml-40 {
+  margin-left: 40px;
+}
+.ml-50 {
+  margin-left: 50px;
+}
+.mr-10 {
+  margin-right: 10px;
+}
+.mr-20 {
+  margin-right: 20px;
+}
+.mr-30 {
+  margin-right: 30px;
+}
+.mr-40 {
+  margin-right: 40px;
+}
+.mr-50 {
+  margin-right: 50px;
+}
+.mt-10 {
+  margin-top: 10px;
 }
 .mt-20 {
   margin-top: 20px;
 }
 .mt-30 {
-  margin-top: 20px;
+  margin-top: 30px;
+}
+.mt-40 {
+  margin-top: 40px;
+}
+.mt-50 {
+  margin-top: 50px;
+}
+.mb-10 {
+  margin-bottom: 10px;
+}
+.mb-20 {
+  margin-bottom: 20px;
 }
 .mb-30 {
   margin-bottom: 30px;
@@ -243,14 +283,17 @@ p.cue {
 #dou-footer {
   height: 50px;
   background-color: #eee;
-  margin: 0 10px 0 180px;
-  color: #000000;
-  border-top: 1px solid #ddd;
+  margin-left: 180px;
 }
 #dou-footer.is-full {
   margin-left: 0;
 }
-#dou-footer ul {
+#dou-footer .footer {
+  color: #000000;
+  border-top: 1px solid #ddd;
+  margin: 0 10px;
+}
+#dou-footer .footer ul {
   text-align: center;
   padding: 15px 0;
 }
@@ -1360,6 +1403,95 @@ p.cue {
   background-color: #28b779;
   color: #fff;
 }
+.btn-pill {
+  display: inline-block;
+  height: 24px;
+  padding: 0 12px;
+  box-sizing: border-box;
+  border: 1px solid #c8c8c8;
+  border-radius: 12px;
+  background-color: #f5f5f5;
+  color: #0072c6;
+  font-size: 12px;
+  line-height: 22px;
+  vertical-align: middle;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease;
+}
+.btn-pill:hover {
+  border-color: #0072c6;
+  background-color: #0072c6;
+  color: #fff;
+}
+/* 10.1 胶囊开关 */
+.switch-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  height: 24px;
+  padding: 0 10px 0 27px;
+  box-sizing: border-box;
+  border-radius: 12px;
+  background-color: #c9c9c9;
+  color: #fff;
+  font-size: 11px;
+  line-height: 24px;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 0.2s ease;
+}
+.switch-pill[data-state="on"] {
+  justify-content: flex-start;
+  padding: 0 27px 0 10px;
+  background-color: #28b779;
+}
+.switch-pill:hover,
+.switch-pill[data-state="off"]:hover {
+  background-color: #bdbdbd;
+}
+.switch-pill[data-state="on"]:hover {
+  background-color: #21a369;
+}
+.switch-pill input {
+  position: absolute;
+  width: 0;
+  height: 0;
+  opacity: 0;
+}
+.switch-pill.is-disabled {
+  opacity: 0.5;
+  pointer-events: none;
+  cursor: default;
+}
+.switch-pill-text {
+  pointer-events: none;
+}
+.switch-pill-knob {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background-color: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+  pointer-events: none;
+  transition: left 0.2s ease;
+}
+.switch-pill[data-state="on"] .switch-pill-knob {
+  left: calc(100% - 21px);
+}
+/* 悬停时保持显示当前状态文案，覆盖 .js-toggle:hover 的取反文案规则 */
+.switch-pill.js-toggle:hover .js-toggle-state {
+  display: block;
+}
 
 /* 11. Form Controls — 表单控件 */
 .input-sm {
@@ -1385,7 +1517,8 @@ p.cue {
   color: #ccc;
 }
 .input[readonly] {
-  background-color: #ddd;
+  border: 1px solid #ddd;
+  background-color: #e9e9e9;
 }
 .checkbox-group label {
   display: inline-block;
@@ -1658,7 +1791,7 @@ p.cue {
 .select {
   border: 1px solid #ccc;
   background-color: #f4f4f4;
-  padding: 5px 5px 5px 2px;
+  padding: 6px 6px 6px 3px;
   color: #666;
   font-size: 12px;
 }
@@ -1716,25 +1849,6 @@ select option.selected {
 .copytext:hover {
   background-color: #ddd;
 }
-.copytext .hint {
-  display: inline-block;
-  position: absolute;
-  top: -25px;
-  left: 50%;
-  transform: translateX(-50%);
-  background: #4caf50;
-  color: white;
-  white-space: nowrap;
-  padding: 2px 8px;
-  border-radius: 4px;
-  font-size: 12px;
-  opacity: 0;
-  transition: opacity 0.2s ease-in;
-}
-.copytext .hint.show {
-  opacity: 1;
-}
-
 /* 13. Tab — 选项卡 */
 .tab .tab-nav {
   display: flex;
@@ -1809,6 +1923,9 @@ select option.selected {
   border: 0;
   border-collapse: collapse;
   color: #666666;
+}
+.table a {
+  color: #0072c6;
 }
 /* 固定表格布局：列宽均分，内置控件不会撑破容器（用于窄栏内的表单表格） */
 .table.table-fixed {
@@ -1914,9 +2031,6 @@ select option.selected {
   background-color: #fff7d6;
   border-color: #e6d290;
 }
-.table a {
-  color: #0072c6;
-}
 .table tr .action {
   display: none;
   background-color: #28b779;
@@ -1996,6 +2110,17 @@ select option.selected {
 .form .form-item .cue {
   margin-top: 3px;
   margin-bottom: 10px;
+}
+/* Form — 表单内联高亮提示（风险确认等） */
+.form .form-highlight {
+  display: block;
+  margin-top: 8px;
+  padding: 6px 12px;
+  background: #fcf9e8;
+  border-left: 4px solid #dba617;
+  color: #8a6d3b;
+  font-size: 13px;
+  line-height: 1.6;
 }
 
 /* Form — 提交详情：保留换行与长串折行、附件列表 */
@@ -3599,44 +3724,6 @@ select option.selected {
 }
 
 /* File big */
-.file-big {
-  display: inline-block;
-}
-.file-big .progress-box {
-  width: 100%;
-  background-color: #eee;
-}
-.file-big .progress-box .progress {
-  background-color: #19b4ea;
-  background-image: linear-gradient(45deg, rgba(255, 255, 255, 0.15) 25%, transparent 25%, transparent 50%, rgba(255, 255, 255, 0.15) 50%, rgba(255, 255, 255, 0.15) 75%, transparent 75%, transparent);
-  background-size: 40px 40px;
-  height: 2px;
-}
-.file-big .btn-upload {
-  display: inline-block;
-  position: relative;
-  cursor: pointer;
-  color: #555;
-  background: #f4f4f4;
-  border: 1px solid #ddd;
-  overflow: hidden;
-  line-height: 30px;
-  padding: 0 50px;
-  text-align: center;
-  margin-top: 5px;
-}
-.file-big .btn-upload input {
-  position: absolute;
-  font-size: 100px;
-  right: 0;
-  top: 0;
-  opacity: 0;
-  cursor: pointer;
-}
-.file-big .btn-upload .percent {
-  padding-left: 5px;
-  color: #999;
-}
 
 /* 22. Transfer — 穿梭框 */
 .transfer {
@@ -3646,14 +3733,15 @@ select option.selected {
 .transfer .transfer-box {
   width: 220px;
   border: 1px solid #ccc;
-  background-color: #fff;
+  background-color: #f7f7f7;
 }
 .transfer .transfer-header {
   padding: 8px 10px;
-  border-bottom: 1px solid #ccc;
+  border-bottom: 1px solid #e5e5e5;
   background-color: #f4f4f4;
-  color: #666;
-  font-weight: bold;
+  color: #777;
+  font-size: 12px;
+  font-weight: normal;
 }
 .transfer .transfer-data {
   height: 280px;
@@ -3668,11 +3756,12 @@ select option.selected {
   padding: 0 10px;
 }
 .transfer .transfer-data li:hover {
-  background-color: #f8f8f8;
+  background-color: #efefef;
 }
 .transfer .transfer-group {
-  background-color: #f2f4f7;
-  font-weight: bold;
+  color: #999;
+  font-size: 12px;
+  font-weight: normal;
 }
 .transfer .transfer-item label {
   display: block;
@@ -3697,9 +3786,9 @@ select option.selected {
   margin: 6px 0;
   padding: 0;
   line-height: 26px;
-  border: 1px solid #ddd;
+  border: 1px solid #ccc;
   background-color: #f4f4f4;
-  color: #666;
+  color: #777;
   cursor: pointer;
 }
 .transfer .transfer-btn:hover {
@@ -3816,6 +3905,50 @@ select option.selected {
 }
 .dou-toast.dou-toast-error {
   background-color: #ff4246;
+}
+
+/* 24.1 Tooltip — 锚定气泡提示（dou.tooltip.js，跟随触发元素） */
+.dou-tooltip {
+  position: fixed;
+  z-index: 1300;
+  max-width: 320px;
+  padding: 6px 10px;
+  border-radius: 4px;
+  background-color: #333;
+  color: #fff;
+  font-size: 12px;
+  line-height: 18px;
+  word-break: break-word;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 0.18s ease,
+    visibility 0.18s ease;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+}
+.dou-tooltip.is-open {
+  opacity: 1;
+  visibility: visible;
+}
+.dou-tooltip-arrow {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  background-color: #333;
+  transform: rotate(45deg);
+}
+.dou-tooltip.dou-tooltip-top .dou-tooltip-arrow {
+  bottom: -4px;
+}
+.dou-tooltip.dou-tooltip-bottom .dou-tooltip-arrow {
+  top: -4px;
+}
+.dou-tooltip.dou-tooltip-left .dou-tooltip-arrow {
+  right: -4px;
+}
+.dou-tooltip.dou-tooltip-right .dou-tooltip-arrow {
+  left: -4px;
 }
 
 /* 25. Row Disabled — 行内切换为停用/隐藏时的整行弱化（js-toggle 协议 data-off-row-class） */

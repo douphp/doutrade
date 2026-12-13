@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Core\Service\Admin;
@@ -40,6 +41,9 @@ class AdminLogAction
 
     /** 管理员登录失败（任意失败原因，细分见 AdminLogDetail） */
     const LOGIN_FAIL = '[LOGIN_FAIL]';
+
+    /** 管理员密码找回成功 */
+    const PASSWORD_RESET = '[PASSWORD_RESET]';
 
     /** 新增 / 添加（manager_create / nav_create / product_create 等统一收敛） */
     const CREATE = '[CREATE]';
@@ -89,6 +93,9 @@ class AdminLogAction
     /** 业务联动重放 / 补发（如订单付款后联动积分 / 分销 / 会员升级的手动补发） */
     const REPLAY = '[REPLAY]';
 
+    /** 导出业务数据 */
+    const EXPORT = '[EXPORT]';
+
     /**
      * 所有 action 候选（按定义顺序），供后台筛选下拉 / 白名单校验使用。
      *
@@ -99,6 +106,7 @@ class AdminLogAction
         return array(
             self::LOGIN_SUCCESS,
             self::LOGIN_FAIL,
+            self::PASSWORD_RESET,
             self::CREATE,
             self::UPDATE,
             self::DELETE,
@@ -115,6 +123,7 @@ class AdminLogAction
             self::RESTORE,
             self::CACHE_CLEAR,
             self::REPLAY,
+            self::EXPORT,
         );
     }
 

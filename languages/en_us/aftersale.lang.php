@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 $_LANG['aftersale'] = 'After-sales Service';
 $_LANG['aftersale_work_tree'] = 'After-sales Service';
@@ -44,6 +45,14 @@ $_LANG['aftersale_status_refund_failed'] = 'Refund Failed';
 $_LANG['aftersale_created_at'] = 'Submitted On';
 $_LANG['aftersale_type'] = 'Type';
 $_LANG['aftersale_type_refund_only'] = 'Refund Only';
+$_LANG['aftersale_type_cancel_order'] = 'Request order cancellation';
+$_LANG['aftersale_approved_amount'] = 'Approved amount';
+$_LANG['aftersale_approve'] = 'Approve request';
+$_LANG['aftersale_reject'] = 'Reject request';
+$_LANG['aftersale_receive'] = 'Confirm receipt';
+$_LANG['aftersale_dispatch_refund'] = 'Issue refund';
+$_LANG['aftersale_confirm_gateway_refund'] = 'Confirm gateway refund';
+$_LANG['aftersale_fail_gateway_refund'] = 'Mark gateway refund failed';
 $_LANG['aftersale_type_refund_with_return'] = 'Return & Refund';
 $_LANG['aftersale_type_exchange'] = 'Exchange';
 $_LANG['aftersale_type_repair'] = 'Repair';

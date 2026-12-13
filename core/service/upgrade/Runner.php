@@ -3,18 +3,20 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-10-16
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Core\Service\Upgrade;
 
 use Dou\Core\Facade\DB;
+use Dou\Core\Infra\Log\Log;
 use Dou\Core\Service\Snapshot\SnapshotService;
 
 if (!defined('IN_DOUCO')) {
@@ -28,7 +30,7 @@ if (!defined('IN_DOUCO')) {
  * 云渠道（云更新载荷）与向导渠道共用本类，壳只负责兼容自举与上下文装配。
  *
  * 执行顺序（严格）：
- *   S0 环境守卫（set_time_limit / ignore_user_abort）
+ *   S0 环境守卫（执行时限 + 日志落点）
  *   S1 配置合并：Dou\Upgrade\Lib\ConfigMerge::run（升级包基准 x 站点现行文件）
  *   S2 版本链：VersionRegistry 发现待执行版本（ver >= current，含当前版本，重跑幂等）
  *   S3 结构同步引擎就绪（core/infra/database/SchemaSync，单一权威源；缺失即抛错终止）
@@ -91,6 +93,11 @@ class Runner
         @set_time_limit(0);
         @ignore_user_abort(true);
 
+        // 升级日志按渠道落 storage/log/upgrade/ 或 storage/log/_update/：云渠道在本请求内
+        // 接管 admin 已设置的日志路径，与向导渠道分开，避免升级错误混进 admin 日志。
+        $logDir = $ctx->channel === 'cloud' ? '_update' : 'upgrade';
+        Log::setPath(rtrim($ctx->rootPath, '/\\') . '/storage/log/' . $logDir . '/');
+
         // S0.5 向导渠道：升级动作开始前先建「仅数据库」还原点（文件已由用户手工整包上传，
         //      无需也不能再备份文件）。尽力而为：失败只记警告不阻断——向导是最后的修复
         //      通道，不应被快照问题卡死；警告在完成页展示，还原点仍可在后台查看。
@@ -145,6 +152,10 @@ class Runner
         //     若此后进程中断，下次升级读到的 boot 快照仍是真实账本，不会发生"重试污染"。
         $this->configUpdate->finalizeUpdateDate($ctx->siteConfig, $ctx->prefix, $ctx->newVersion);
 
+        // S6b module_version 账本回正：config 重建会灌入 config.sql 默认行（种子库已装模块），
+        //     旧站没有同名旧行可回灌时会凭空获得未安装模块的版本；按 boot 快照恢复，缺失则置空。
+        $this->configUpdate->restoreModuleVersion($ctx->siteConfig, $ctx->prefix);
+
         // S7 组装 upSql（回灌 + 版本号；update_date 已由 finalizeUpdateDate 接管）。
         //     版本号只在流程末尾写：半途失败时站点仍显示升级前的旧版本，避免"看起来已升级"（可检测、可重试）。
         $upSql = $restoreSql . $this->configUpdate->buildDbConfigVersionSql($ctx->prefix, $ctx->newVersion);
@@ -161,7 +172,7 @@ class Runner
         $upSql = $upSqlRef[0];
 
         // S9 标准结构同步：核心表（table.sql，缺失补建）。
-        //    必须晚于 PHP 补丁：字段/表改名先行保数据，本步最后对齐属性，标准外多余列在此删除。
+        //    必须晚于 PHP 补丁：字段/表改名先行保数据，本步最后对齐属性，标准外多余列按开关决定是否删除。
         //    article / product 等模块表归各自模块包的升级程序，系统升级不触碰。
         $schema->syncStandards();
         // 失败必须上报：静默通过会让站点在「表结构与模块代码不匹配」的状态下继续运行；
@@ -296,6 +307,8 @@ class Runner
                 array('file' => $this->schemaFile('config.sql'), 'create' => true),
             ),
             'log_file' => $logDir . 'schema_sync.log',
+            // 系统升级会先重建 config 表，标准文件未必已含开关行；以升级启动快照为准
+            'auto_drop_columns' => !empty($this->ctx->siteConfig['update_auto_drop_columns']),
         ));
     }
 

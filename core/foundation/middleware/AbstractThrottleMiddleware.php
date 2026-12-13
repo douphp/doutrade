@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Core\Foundation\Middleware;
@@ -46,11 +47,12 @@ abstract class AbstractThrottleMiddleware implements MiddlewareInterface, Parame
      */
     public function setRouteParameters(array $params)
     {
-        $max = isset($params[0]) ? (int) $params[0] : 0;
-        $window = isset($params[1]) ? (int) $params[1] : 60;
-        if ($max > 0 && $window > 0) {
-            $this->routeLimit = array('max' => $max, 'window' => $window);
+        $max = isset($params[0]) ? (string) $params[0] : '';
+        $window = isset($params[1]) ? (string) $params[1] : '60';
+        if (count($params) > 2 || !ctype_digit($max) || !ctype_digit($window) || (int) $max < 1 || (int) $window < 1) {
+            throw new \LogicException('Invalid throttle parameters');
         }
+        $this->routeLimit = array('max' => (int) $max, 'window' => (int) $window);
     }
 
     /**
@@ -74,12 +76,10 @@ abstract class AbstractThrottleMiddleware implements MiddlewareInterface, Parame
         $store = $this->store();
         $key = $this->resolveKey($module, $action, $sub, (string) $request->ip());
 
-        if ($store->tooMany($key, $max, $window)) {
+        if (!$store->attempt($key, $max, $window)) {
             $this->reject($store->availableIn($key));
             return null;
         }
-        $store->hit($key, $window);
-
         return $next();
     }
 
@@ -102,7 +102,7 @@ abstract class AbstractThrottleMiddleware implements MiddlewareInterface, Parame
     abstract protected function reject($retryAfter);
 
     /**
-     * 限流键：默认 module.action.ip。
+     * 限流键按端、模块、子控制器、动作与地址隔离。
      *
      * @param string $module
      * @param string $action
@@ -112,7 +112,7 @@ abstract class AbstractThrottleMiddleware implements MiddlewareInterface, Parame
      */
     protected function resolveKey($module, $action, $sub, $ip)
     {
-        return $module . '.' . $action . '.' . $ip;
+        return get_class($this) . ':' . $module . ':' . $sub . ':' . $action . ':' . $ip;
     }
 
     /**

@@ -3,20 +3,23 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Core\Service\Order;
 
 use Dou\Core\Facade\DB;
 use Dou\Core\Foundation\Configuration\Config;
+use Dou\Core\Foundation\Extension\Module;
 use Dou\Core\Infra\Log\Log;
+use Dou\Core\Infra\Plugin\Contract\MiniProgramPaymentProviderInterface;
 use Dou\Core\Infra\Plugin\PluginClient;
 use Dou\Core\Infra\Plugin\PluginConfig;
 use Dou\Core\Service\BaseService;
@@ -73,13 +76,24 @@ class OrderCheckoutOptions extends BaseService
 
             $payment_list = array();
             $i = 0;
+            $paymentRegistry = null;
+            if ($client === PluginClient::MP) {
+                $registry = Module::make('plugin.registry_aggregator');
+                $paymentRegistry = is_object($registry) && method_exists($registry, 'payment') ? $registry->payment() : null;
+                if (!is_object($paymentRegistry) || !method_exists($paymentRegistry, 'provider')) {
+                    return array();
+                }
+            }
 
             foreach ((array) PaymentCurrencyPolicy::filterRows((array) $query, $currency) as $row) {
                 $slug = (string) $row['slug'];
                 if ($slug === 'wallet'
                     || PluginClient::isDeprecated($slug)
-                    || ($slug === 'cod' && $module !== ''
-                        && !\Dou\Core\Domain\Order\OrderPolicy::canUseCod($module))) {
+                    || ($slug === 'cod' && (($module !== '' && !\Dou\Core\Domain\Order\OrderPolicy::canUseCod($module))
+                        || !$this->getShippingList()))) {
+                    continue;
+                }
+                if ($paymentRegistry !== null && !($paymentRegistry->provider($slug) instanceof MiniProgramPaymentProviderInterface)) {
                     continue;
                 }
                 // 非网页入口（CLI 等）可能未定义 PLUGIN_URL，此处兜底避免未定义常量致命错误。
@@ -214,6 +228,19 @@ class OrderCheckoutOptions extends BaseService
     }
 
     /**
+     * 根据订单创建时间计算付款截止时间。
+     *
+     * @param string|int $createdAt 订单创建时间
+     * @return int 截止时间戳，无有效时间时返回 0
+     */
+    public static function payDeadline($createdAt)
+    {
+        $timestamp = Util::toTimestamp($createdAt);
+
+        return $timestamp > 0 ? $timestamp + self::payTimeoutMinutes() * 60 : 0;
+    }
+
+    /**
      * 计算订单付款剩余时间文案。
      *
      * @param string|int $created_at 订单 created_at；为空则按完整超时长度计算
@@ -224,12 +251,8 @@ class OrderCheckoutOptions extends BaseService
     public function payTimeLimit($created_at = '', $short = false, $only_number = false)
     {
         try {
-            $timeout = self::payTimeoutMinutes() * 60;
-
-            $createdAtTs = Util::toTimestamp($created_at);
-            $time_limit = $createdAtTs !== null
-                ? $timeout - (time() - $createdAtTs)
-                : $timeout;
+            $deadline = self::payDeadline($created_at);
+            $time_limit = $deadline > 0 ? $deadline - time() : self::payTimeoutMinutes() * 60;
 
             if ($time_limit <= 0) {
                 return $only_number ? '0' : $this->orderLangOr('order_pay_time_out_expired', '支付已超时');

@@ -69,12 +69,14 @@
           <td class="action btnAction">
            <a href="{$order.order_link}">{$lang.order_show}</a>
            <!-- {if $order.if_can_aftersale} -->
-           <a href="{$order.aftersale_url}" class="btnMini">{$lang.aftersale_btn}</a>
+           <a href="{$order.aftersale_url}" class="btnMini"><!-- {if $order.whole_cancel} -->{$lang.aftersale_type_cancel_order}<!-- {else} -->{$lang.aftersale_btn}<!-- {/if} --></a>
            <!-- {/if} -->
            <!-- {if $order.status eq 'pending'} -->
            <!-- {if $order.cashier_url} -->
            <a href="{$order.cashier_url}" class="pay">{$lang.order_payment_btn}</a>
            <!-- {/if} -->
+           <!-- {/if} -->
+           <!-- {if $order.can_cancel} -->
            <a href="javascript:;" onclick="douConfirm('{url link='order.user.cancel' order_sn=$order.order_sn token=$token}', '{$lang.order_cancel_confirm}')">{$lang.order_cancel}</a>
            <!-- {/if} -->
           </td>
@@ -99,15 +101,18 @@
           <!-- {if $order.cashier_url} -->
           <a href="{$order.cashier_url}" class="pay">{$lang.order_payment_btn}</a>
           <!-- {/if} -->
+          <!-- {/if} -->
+          <!-- {if $order.can_cancel} -->
           <a href="javascript:;" onclick="douConfirm('{url link='order.user.cancel' order_sn=$order.order_sn token=$token}', '{$lang.order_cancel_confirm}')">{$lang.order_cancel}</a>
           <!-- {/if} -->
           <!-- {if $order.if_can_aftersale} -->
-          <a href="{$order.aftersale_url}" class="btnMini">{$lang.aftersale_btn}</a>
+          <a href="{$order.aftersale_url}" class="btnMini"><!-- {if $order.whole_cancel} -->{$lang.aftersale_type_cancel_order}<!-- {else} -->{$lang.aftersale_btn}<!-- {/if} --></a>
           <!-- {/if} -->
          </div>
         </div>
         <div class="subTitle">
          <span>{$lang.order_status}：<em class="statusBadge {$order.status_class}">{$order.status_format}</em><!-- {if $order.cashier_url && $order.status eq 'pending'} -->（{$order.pay_time_limit nofilter}）<!-- {/if} --></span><span>{$lang.order_created_at}：{$order.created_at}</span>
+         <!-- {if $order.vip_fulfillment_text} --><span>{$order.vip_fulfillment_text}</span><!-- {/if} -->
         </div>
        </div>
        <!-- {if $order.status_logs} -->

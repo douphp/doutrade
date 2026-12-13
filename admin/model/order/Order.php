@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Admin\Model\Order;
@@ -661,7 +662,7 @@ class Order extends Model
     }
 
     /**
-     * 支付方式聚合：GROUP BY pay_id，按 paid_at 窗筛选。
+     * 按实际成交支付渠道归集订单金额。
      *
      * 返回 [['pay_id','orders','revenue'], ...]
      *
@@ -672,19 +673,56 @@ class Order extends Model
      */
     public static function paymentGatewayBreakdown($from, $to, $module = '')
     {
-        $q = DB::table(static::tableName())
-            ->field('pay_id, COUNT(*) AS orders, SUM(order_amount) AS revenue')
-            ->where('paid_at', '>=', date('Y-m-d H:i:s', (int) $from))
-            ->where('paid_at', '<', date('Y-m-d H:i:s', (int) $to))
-            ->where('mode', '<>', 'point')
-            ->whereIn('status', self::paidStatuses())
-            ->groupBy('pay_id')
-            ->order('revenue DESC');
+        $sql = 'SELECT o.id, o.pay_id, o.order_amount, p.gateway,'
+            . ' COALESCE(NULLIF(p.base_amount, 0), p.amount / COALESCE(NULLIF('
+            . ' CASE WHEN p.currency_code = o.currency_code THEN o.currency_rate ELSE 1 END, 0), 1))'
+            . ' - COALESCE(r.non_sale_amount, 0) AS attributable'
+            . ' FROM ' . DB::tableName('order') . ' o'
+            . ' LEFT JOIN ' . DB::tableName('order_payment') . ' p ON p.order_id = o.id'
+            . " AND p.status IN ('succeeded','partial_refunded','refunded')"
+            . ' LEFT JOIN (SELECT order_payment_id, SUM(base_amount) AS non_sale_amount'
+            . ' FROM ' . DB::tableName('order_refund')
+            . ' WHERE aftersale_id = 0 AND order_payment_id > 0 GROUP BY order_payment_id) r ON r.order_payment_id = p.id'
+            . ' WHERE 1=1' . self::paidWhereSql('o')
+            . " AND o.paid_at >= '" . date('Y-m-d H:i:s', (int) $from) . "'"
+            . " AND o.paid_at < '" . date('Y-m-d H:i:s', (int) $to) . "'";
         if ((string) $module !== '') {
-            $q->where('module', (string) $module);
+            $sql .= " AND o.module = '" . DB::escapeString((string) $module) . "'";
         }
-        $rows = $q->select();
-        return is_array($rows) ? $rows : array();
+        $result = DB::query($sql . ' ORDER BY o.id, p.paid_at, p.id');
+        $rows = array();
+        $orderId = 0;
+        $remaining = 0.0;
+        $counted = array();
+        while ($result && ($row = DB::fetchAssoc($result))) {
+            if ($orderId !== (int) $row['id']) {
+                $orderId = (int) $row['id'];
+                $remaining = (float) $row['order_amount'];
+                $counted = array();
+            }
+            $legacy = $row['gateway'] === null;
+            $gateway = (string) ($legacy ? $row['pay_id'] : $row['gateway']);
+            $amount = $legacy ? $remaining : min($remaining, max(0, (float) $row['attributable']));
+            if (!$legacy && $amount <= 0) {
+                continue;
+            }
+            if (!isset($rows[$gateway])) {
+                $rows[$gateway] = array('pay_id' => $gateway, 'orders' => 0, 'revenue' => 0.0, 'legacy_orders' => 0);
+            }
+            $rows[$gateway]['revenue'] += $amount;
+            $remaining = round($remaining - $amount, 2);
+            if (!isset($counted[$gateway])) {
+                $rows[$gateway]['orders']++;
+                if ($legacy) {
+                    $rows[$gateway]['legacy_orders']++;
+                }
+                $counted[$gateway] = true;
+            }
+        }
+        usort($rows, function ($a, $b) {
+            return $a['revenue'] === $b['revenue'] ? strcmp($a['pay_id'], $b['pay_id']) : ($a['revenue'] < $b['revenue'] ? 1 : -1);
+        });
+        return $rows;
     }
 
     /**

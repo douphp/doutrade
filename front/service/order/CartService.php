@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Front\Service\Order;
@@ -71,21 +72,6 @@ class CartService extends BaseService
      */
     public function addToCart($userId, $module, $itemId, $number, $mode, array $attParams = array(), $replace = false)
     {
-        // 与下单共用用户互斥锁，防止快照提交时删除并发加购/改量。
-        $guard = new OrderSubmissionGuard();
-        $lock = $guard->lockUser((int) $userId);
-        if (empty($lock['ok'])) {
-            return array_merge(array('deleted' => 0, 'cart_number' => 0), $lock);
-        }
-        try {
-            return $this->doAddToCart($userId, $module, $itemId, $number, $mode, $attParams, $replace);
-        } finally {
-            $guard->unlockUser($lock['handle']);
-        }
-    }
-
-    private function doAddToCart($userId, $module, $itemId, $number, $mode, array $attParams = array(), $replace = false)
-    {
         // VIP 套餐统一走立即购买报价单，不允许进入购物车
         if (trim((string) $module) === 'vip_package') {
             return array(
@@ -115,7 +101,10 @@ class CartService extends BaseService
             DB::beginTransaction();
 
             // 锁用户行，串行化同一会员的购物车写入（order_cart 无唯一键，锁新行无效）
-            DB::table('user')->where('id', intval($userId))->lock('FOR UPDATE')->value('id');
+            if (!DB::table('user')->where('id', intval($userId))->lock('FOR UPDATE')->value('id')) {
+                DB::rollback();
+                return array('ok' => false, 'code' => 'user_not_found', 'msg' => lang('user_not_found'));
+            }
 
             $hasOtherModule = false;
             $moduleRows = DB::table('order_cart')
@@ -140,8 +129,9 @@ class CartService extends BaseService
                 );
             }
 
-            if ($replace) {
-                $this->order->clearCart(intval($userId));
+            if ($replace && !$this->order->clearCart(intval($userId))) {
+                DB::rollback();
+                return array('ok' => false, 'code' => 'cart_error', 'msg' => lang('order_item_wrong'));
             }
 
             $cartRow = DB::table('order_cart')
@@ -212,24 +202,10 @@ class CartService extends BaseService
      * @param int $userId
      * @param int $cartId
      * @param int $number
+     * @param string $action 修改方式
      * @return array JSON-ready 数组；ok=false 表示不支持本次修改并携带提示
      */
-    public function updateCartItem($userId, $cartId, $number)
-    {
-        // 与下单共用用户互斥锁，防止快照提交时删除并发加购/改量。
-        $guard = new OrderSubmissionGuard();
-        $lock = $guard->lockUser((int) $userId);
-        if (empty($lock['ok'])) {
-            return array_merge(array('deleted' => 0, 'cart_number' => 0), $lock);
-        }
-        try {
-            return $this->doUpdateCartItem($userId, $cartId, $number);
-        } finally {
-            $guard->unlockUser($lock['handle']);
-        }
-    }
-
-    private function doUpdateCartItem($userId, $cartId, $number)
+    public function updateCartItem($userId, $cartId, $number, $action = 'input')
     {
         if (!empty(Config::get('param.order_quick_buy'))) {
             return array('ok' => false, 'code' => 'cart_update_unsupported', 'msg' => lang('order_cart_update_unsupported'));
@@ -237,14 +213,19 @@ class CartService extends BaseService
 
         $userId = (int) $userId;
         $cartId = (int) $cartId;
-        $number = $this->itemValidator->clampNumber($number);
+        if (!in_array($action, array('input', 'plus', 'minus'), true)) {
+            return array('ok' => false, 'code' => 'invalid_params', 'msg' => lang('order_invalid_params'));
+        }
         $msg = '';
 
         try {
             DB::beginTransaction();
 
             // 与加购共用用户行锁：同会员多规格行并发改数量时按顺序判定聚合库存
-            DB::table('user')->where('id', $userId)->lock('FOR UPDATE')->value('id');
+            if (!DB::table('user')->where('id', $userId)->lock('FOR UPDATE')->value('id')) {
+                DB::rollback();
+                return array('ok' => false, 'code' => 'user_not_found', 'msg' => lang('user_not_found'));
+            }
 
             $cartRow = DB::table('order_cart')
                 ->where('id', $cartId)
@@ -255,6 +236,10 @@ class CartService extends BaseService
 
                 return array('ok' => false, 'code' => 'cart_item_not_found', 'msg' => lang('order_cart_item_not_found'));
             }
+            if ($action !== 'input') {
+                $number = (int) $cartRow['item_number'] + ($action === 'plus' ? 1 : -1);
+            }
+            $number = $this->itemValidator->clampNumber($number);
 
             $module = (string) $cartRow['module'];
             if ($module !== 'product') {
@@ -362,27 +347,9 @@ class CartService extends BaseService
      */
     public function clearInvalid($userId)
     {
-        // 与下单共用用户互斥锁，防止快照提交时删除并发加购/改量。
-        $guard = new OrderSubmissionGuard();
-        $lock = $guard->lockUser((int) $userId);
-        if (empty($lock['ok'])) {
-            return array_merge(array('deleted' => 0, 'cart_number' => 0), $lock);
-        }
-        try {
-            return $this->doClearInvalid($userId);
-        } finally {
-            $guard->unlockUser($lock['handle']);
-        }
-    }
-
-    private function doClearInvalid($userId)
-    {
-        $deleted = $this->order->clearInvalidCartItems((int) $userId);
-
-        return array(
-            'deleted' => (int) $deleted,
-            'cart_number' => $this->order->countCartNumber((int) $userId),
-        );
+        return $this->deleteCartRows((int) $userId, function () use ($userId) {
+            return $this->order->clearInvalidCartItems((int) $userId);
+        });
     }
 
     /**
@@ -394,24 +361,37 @@ class CartService extends BaseService
      */
     public function deleteCartItem($userId, $cartId)
     {
-        // 与下单共用用户互斥锁，防止快照提交时删除并发加购/改量。
-        $guard = new OrderSubmissionGuard();
-        $lock = $guard->lockUser((int) $userId);
-        if (empty($lock['ok'])) {
-            return array_merge(array('deleted' => 0, 'cart_number' => 0), $lock);
-        }
-        try {
-            return $this->doDeleteCartItem($userId, $cartId);
-        } finally {
-            $guard->unlockUser($lock['handle']);
-        }
+        return $this->deleteCartRows((int) $userId, function () use ($cartId, $userId) {
+            return DB::table('order_cart')->where('id', $cartId)->where('user_id', $userId)->delete();
+        });
     }
 
-    private function doDeleteCartItem($userId, $cartId)
+    /**
+     * 与下单共用用户行锁删除购物车行。
+     *
+     * @param int $userId 会员 ID
+     * @param callable $delete 删除操作
+     * @return array 操作结果
+     */
+    private function deleteCartRows($userId, callable $delete)
     {
-        DB::table('order_cart')->where('id', $cartId)->where('user_id', $userId)->delete();
+        try {
+            $deleted = DB::transaction(function () use ($userId, $delete) {
+                if (!DB::table('user')->where('id', $userId)->lock('FOR UPDATE')->value('id')) {
+                    return false;
+                }
+                return $delete();
+            });
+        } catch (\Exception $e) {
+            $deleted = false;
+        }
+        if ($deleted === false) {
+            return array('ok' => false, 'code' => 'cart_error', 'msg' => lang('order_item_wrong'));
+        }
 
         return array(
+            'ok' => true,
+            'deleted' => (int) $deleted,
             'cart_number' => $this->order->countCartNumber((int) $userId),
         );
     }

@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 // 通用檔案上傳（file 模組：form / aftersale / user / share / health / distribution / comment 共用）
@@ -23,6 +24,7 @@ $_LANG['file_type_invalid'] = '不支援的上傳類型';
 $_LANG['file_draft_invalid'] = '上傳憑證已失效，請重新整理頁面後重試';
 $_LANG['file_choose_required'] = '請選擇要上傳的檔案';
 $_LANG['file_limit_exceeded'] = '上傳數量超出限制';
+$_LANG['file_upload_pending'] = '檔案正在處理，請稍候再送出。';
 $_LANG['file_ext_not_allowed'] = '不支援的檔案類型';
 $_LANG['file_too_large'] = '檔案大小超出限制';
 

@@ -13,7 +13,7 @@
      </view>
      <view class="errorMsg" wx:if="{{errorMsg}}">{{errorMsg}}</view>
      <view class="dl">
-      <button class="btn-action blue" formType="submit" wx:if="{{agree}}">{{lang.sms_captcha_send}}</button>
+      <button class="btn-action blue" formType="submit" loading="{{sending}}" disabled="{{sending}}" wx:if="{{agree}}">{{lang.sms_captcha_send}}</button>
       <button class="btn-action blue" bindtap="termCue" wx:else>{{lang.sms_captcha_send}}</button>
      </view>
     </form>
@@ -70,7 +70,7 @@
       </view> -->
      </form>
     </view>
-    <view class="mistake" wx:if="{{wrong}}"> 验证码有误，请重新输入 </view>
+    <view class="mistake" wx:if="{{wrong}}"> {{verificationError}} </view>
     <view class="action">
      <text class="again" wx:if="{{time <= 0}}" bindtap="sendAgain"> 重新发送 </text>
      <text class="countdown" wx:else>重新发送（{{time}}s）</text>

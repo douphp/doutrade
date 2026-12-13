@@ -8,6 +8,8 @@ import { douMsg } from '../../utils/ui.js'
 import { captchaCountdown } from '../../utils/countdown.js'
 import { getPromotionUserSn } from '../../utils/promotion.js'
 import { pageTitle } from '../../utils/page_title.js'
+import { bookingQuery, returnToBooking } from '../../utils/book_login.js'
+import { returnToAigcAfterLogin } from '../../utils/aigc_login.js'
 
 Page({
   data: {
@@ -22,12 +24,15 @@ Page({
     time: 0,
     mobile: '',
     wrong: false,
+    verificationError: '',
+    sending: false,
     verification_data: null,
     captcha_token: '',
     storage_captcha_token: '',
   } as Record<string, any>,
 
   onLoad(options) {
+    this.setData({ bookingQuery: bookingQuery(options) })
     const that = this
     this.countdown = captchaCountdown(this, { field: 'time', seconds: 60 })
 
@@ -107,6 +112,8 @@ Page({
           user_id: data.user.user_id,
         })
 
+        if (returnToBooking(that.data.bookingQuery) || returnToAigcAfterLogin()) return
+
         if (data.dou && data.dou.auth && data.dou.auth.is_work) {
           wx.setStorageSync('work', true)
           wx.reLaunch({ url: '/pages/work/work' })
@@ -115,12 +122,13 @@ Page({
         }
       })
       .catch(function (err) {
-        that.setData({ wrong: true })
+        that.setData({ wrong: !!(err.errors && err.errors.verification), verificationError: (err.errors && err.errors.verification) || '' })
         douMsg(err.message || 'request_failed')
       })
   },
 
   sendSms(e: WechatMiniprogram.CustomEvent) {
+    if (this.data.sending) return
     const that = this
     const mobile = e.detail.value.mobile
 
@@ -133,6 +141,7 @@ Page({
       return
     }
 
+    this.setData({ sending: true })
     sendCaptcha({
       type: 'sms',
       account: mobile,
@@ -142,6 +151,7 @@ Page({
     })
       .then(function (verification) {
         that.setData({
+          sending: false,
           rec: 'code',
           mobile: verification.account || mobile,
           verification_data: verification,
@@ -152,6 +162,7 @@ Page({
         that.loadCaptchaToken()
       })
       .catch(function (err) {
+        that.setData({ sending: false })
         douMsg(err.message || 'request_failed')
       })
   },
@@ -185,7 +196,12 @@ Page({
   },
 
   douNavigateTo(e: WechatMiniprogram.TouchEvent) {
-    wx.navigateTo({ url: e.currentTarget.dataset.url })
+    const url = String(e.currentTarget.dataset.url)
+    if (this.data.bookingQuery && /^\/pages\/user\/login_(weixin|phone|account)$/.test(url)) {
+      wx.redirectTo({ url: url + '?' + this.data.bookingQuery })
+      return
+    }
+    wx.navigateTo({ url })
   },
 
   douSwitchTab(e: WechatMiniprogram.TouchEvent) {

@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Api\Service\Product;
@@ -24,6 +25,7 @@ use Dou\Core\Service\Pricing\PricingService;
 use Dou\Core\Support\Str;
 use Dou\Core\Support\Util;
 use Dou\Core\Web\Http\UploadedFile;
+use Dou\Front\Service\File\FileService;
 
 if (!defined('IN_DOUCO')) {
     die('Hacking attempt');
@@ -114,7 +116,7 @@ class WorkProductService extends BaseService
     }
 
     /**
-     * 新增页默认数据：预分配 id、初始化图库。
+     * 新增页默认数据：商品尚未生成主键，初始化空图库。
      *
      * @return array 含 item_id、product、img_list
      */
@@ -169,15 +171,17 @@ class WorkProductService extends BaseService
     }
 
     /**
-     * 新增提交：会员价序列化后入库。
+     * 新增提交：会员价序列化后入库并关联相册草稿。
      *
      * 字段白名单与校验规则定义在 WorkProductFormRequest::rules()。
      *
      * @param array $data 已通过校验的字段
      * @param int $workId 当前工作台 ID（operator_id）
+     * @param int $userId 上传相册的会员
+     * @param string $draftToken 表单草稿令牌
      * @return int 新记录主键
      */
-    public function store(array $data, $workId)
+    public function store(array $data, $workId, $userId = 0, $draftToken = '')
     {
         unset($data['id']);
         $data['level_price'] = !empty($data['level_price']) ? $this->pricingService->levelPrice($data['level_price']) : '';
@@ -185,9 +189,15 @@ class WorkProductService extends BaseService
         $data['operator_type'] = 'work';
         $data['operator_id'] = (int) $workId;
 
-        $model = AdminProductModel::create($data);
+        return DB::transaction(function () use ($data, $userId, $draftToken) {
+            $model = AdminProductModel::create($data);
+            $id = (int) $model->getKey();
+            if ($id > 0 && $draftToken !== '') {
+                FileService::claimGalleryDrafts('product', $draftToken, $id, $userId);
+            }
 
-        return (int) $model->getKey();
+            return $id;
+        });
     }
 
     /**

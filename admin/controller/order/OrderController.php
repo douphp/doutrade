@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Admin\Controller\Order;
@@ -19,8 +20,11 @@ use Dou\Admin\Request\Order\OrderActionFormRequest;
 use Dou\Admin\Request\Order\OrderTrackingFormRequest;
 use Dou\Admin\Service\Order\OrderService;
 use Dou\Core\Domain\Order\OrderStatus;
+use Dou\Core\Foundation\Api\ApiCodes;
+use Dou\Core\Foundation\Configuration\Config;
 use Dou\Core\Service\Order\OrderScheduledTasks;
 use Dou\Core\Support\Check;
+use Dou\Core\Web\Http\ApiResponse;
 use Dou\Core\Web\Http\Request;
 use Dou\Core\Web\Http\Response;
 
@@ -176,6 +180,21 @@ class OrderController extends BaseController
     }
 
     /**
+     * 确认货到付款收款或退回，处理缺流水的历史订单。
+     *
+     * @param Request $request
+     * @return Response
+     */
+    public function settleManual(Request $request)
+    {
+        return redirect($this->orderService->settleManualOrder(
+            $request->integer('order_id', 0),
+            (string) $request->post('action', ''),
+            trim((string) $request->post('reason', ''))
+        ));
+    }
+
+    /**
      * 标记订单级退款失败（route=order/fail_refund）。
      *
      * 仅处理非售后退款（aftersale_id=0）；售后退款走售后详情页。
@@ -200,7 +219,8 @@ class OrderController extends BaseController
     public function retryPaid(Request $request)
     {
         $orderId = $request->integer('order_id', 0);
-        $result = $this->orderService->retryPaidEffects($orderId);
+        $result = $this->orderService->retryPaidEffects($orderId,
+            $request->integer('vip_days', 0), trim((string) $request->input('vip_reason', '')));
         return redirect($result['back_url'])->with('success', $result['message']);
     }
 
@@ -260,13 +280,35 @@ class OrderController extends BaseController
      */
     public function reconcile()
     {
-        $stats = $this->scheduledTasks->reconcilePendingPayments();
-        $closed = $this->scheduledTasks->expirePastDuePayments();
+        $stats = $this->scheduledTasks->runBatch('manual');
+        if ($stats['status'] !== 'completed') {
+            return redirect(route('admin.order'))->with('error', lang('order_cron_retry'));
+        }
 
         $scanned = isset($stats['scanned']) ? (int) $stats['scanned'] : 0;
         $succeeded = isset($stats['succeeded']) ? (int) $stats['succeeded'] : 0;
-        $message = sprintf('%s: scanned=%d, succeeded=%d, expired=%d', lang('order_reconcile'), $scanned, $succeeded, (int) $closed);
+        $message = sprintf('%s: scanned=%d, succeeded=%d, expired=%d', lang('order_reconcile'), $scanned, $succeeded, (int) $stats['expired']);
 
         return redirect(route('admin.order'))->with('success', $message);
+    }
+
+    /**
+     * 供服务器计划任务触发订单对账和超时处理。
+     *
+     * @param Request $request 当前请求
+     * @return Response
+     */
+    public function cron(Request $request)
+    {
+        $secret = trim((string) Config::get('param.order_cron_key', ''));
+        $token = (string) $request->bearerToken();
+        if (!$request->isSecure() || $secret === '' || !hash_equals($secret, $token)) {
+            return ApiResponse::error(ApiCodes::UNAUTHORIZED, lang('illegal'), array(), 401);
+        }
+        $stats = $this->scheduledTasks->runBatch('cron');
+        if ($stats['status'] === 'failed') {
+            return ApiResponse::error(ApiCodes::SERVER_ERROR, lang('order_cron_retry'), array(), 503);
+        }
+        return ApiResponse::success($stats);
     }
 }

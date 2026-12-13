@@ -96,7 +96,13 @@ function changePrice(id, number) {
  */
 var previewSeq = 0;
 function previewCheckout() {
+    var form = $('#checkout');
+    if (form.attr('data-submitting') === 'true') {
+        return;
+    }
     var seq = ++previewSeq;
+    var token = form.find('[name="checkout_token"]').val('');
+    var button = form.find('[type="submit"]').prop('disabled', true);
     var shippingId = $('input[name="shipping_id"]:checked').val() || '';
     var couponId = $('input[name="coupon_id"]:checked').val() || 0;
     var quoteToken = $('input[name="quote_token"]').val() || '';
@@ -113,12 +119,21 @@ function previewCheckout() {
             return;
         }
         var order = result.data || {};
+        if (order.checkout_items !== form.find('[name="checkout_items"]').val()) {
+            window.location.reload();
+            return;
+        }
         if (order.coupon_error) {
             alert(order.coupon_error);
         }
+        form.find('input[name="coupon_id"]').filter(function () {
+            return String(this.value) === String(order.coupon_id || 0);
+        }).prop('checked', true);
         $("#shipping_fee").html(order.shipping_fee);
         $("#coupon_amount").html(order.coupon_amount);
         $(".order_amount").html(order.order_amount);
+        token.val(order.checkout_token || '');
+        button.prop('disabled', !order.checkout_token);
     }
 
     $.ajax({
@@ -351,9 +366,13 @@ if (document.getElementById("checkout")) {
                     return;
                 }
                 const submitBtn = form.querySelector('input[type="submit"], button[type="submit"], input.submit');
+                if (!form.querySelector('[name="checkout_token"]').value || (submitBtn && submitBtn.disabled)) {
+                    return;
+                }
                 if (submitBtn) {
                     submitBtn.disabled = true;
                 }
+                form.dataset.submitting = 'true';
 
                 fetch(form.getAttribute('action'), {
                     method: 'POST',
@@ -377,8 +396,13 @@ if (document.getElementById("checkout")) {
                         if (submitBtn) {
                             submitBtn.disabled = false;
                         }
+                        delete form.dataset.submitting;
                         if (result.message) {
                             alert(result.message);
+                            const reason = result.errors && result.errors.reason;
+                            if (reason === 'checkout_changed' || reason === 'coupon_invalid') {
+                                window.location.reload();
+                            }
                             return;
                         }
                         const errors = result.errors || {};
@@ -396,6 +420,7 @@ if (document.getElementById("checkout")) {
                         if (submitBtn) {
                             submitBtn.disabled = false;
                         }
+                        delete form.dataset.submitting;
                         alert('error');
                     });
             };

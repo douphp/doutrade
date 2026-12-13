@@ -56,16 +56,16 @@
        </div>
        <!-- {/if} -->
        <!-- {if $rec eq 'apply'} 售后服务.申请 -->
-       <h3>{$lang.aftersale_apply}</h3>
+       <h3><!-- {if $whole_order} -->{$lang.aftersale_type_cancel_order}<!-- {else} -->{$lang.aftersale_apply}<!-- {/if} --></h3>
        <div class="apply">
         <form id="aftersaleApply" x-data="douForm()" @submit.prevent="submit" action="{url link='aftersale.user.store'}" method="post" enctype="multipart/form-data">
-         <div class="head">{$lang.aftersale_item_list}<em>{$lang.aftersale_item_list_tip}</em></div>
+         <div class="head">{$lang.aftersale_item_list}<!-- {if !$whole_order} --><em>{$lang.aftersale_item_list_tip}</em><!-- {/if} --></div>
          <div class="itemList">
           <!-- {foreach from=$item_list item=item} -->
           <dl>
            <dt>
             <label for="{$item.order_item_id}_label">
-             <input type="checkbox" id="{$item.order_item_id}_label" name="item_list[]" value="{$item.order_item_id}" />
+             <!-- {if !$whole_order} --><input type="checkbox" id="{$item.order_item_id}_label" name="item_list[]" value="{$item.order_item_id}" /><!-- {/if} -->
              <img title="{$item.name}" src="{$item.thumb}" width="60" height="60" />
             </label>
            </dt>
@@ -78,6 +78,10 @@
           <!-- {/foreach} -->
          </div>
          <div class="form">
+          <!-- {if $whole_order} -->
+          <input type="hidden" name="type" value="cancel_order" />
+          <p>{$lang.aftersale_apply_amount}：{$refund_amount_format}</p>
+          <!-- {else} -->
           <div class="form-item">
            <div class="form-label">{$lang.aftersale_type}<i>*</i></div>
            <div class="input-block">
@@ -87,6 +91,7 @@
             <p class="cue" x-show="hasError('type')" x-text="errorOf('type')"></p>
            </div>
           </div>
+          <!-- {/if} -->
           <div class="form-item">
            <div class="form-label">{$lang.aftersale_reason}<i>*</i></div>
            <div class="input-block">
@@ -97,7 +102,7 @@
           <div class="form-item">
            <div class="form-label">{$lang.aftersale_image}</div>
            <div class="input-block">
-            {include file="inc/file_gallery.tpl" module="aftersale" prefix="gallery" item_id="" draft_token=$draft_token list_html=$img_list_html}
+            {include file="inc/file_upload.tpl" variant="gallery" module="aftersale" target="gallery" item_id="" draft_token=$draft_token list_html=$img_list_html max_count=3}
             <p class="cueGray" style="margin-top: 5px">{$lang.aftersale_image_cue}</p>
            </div>
           </div>

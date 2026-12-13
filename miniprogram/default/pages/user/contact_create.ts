@@ -4,7 +4,6 @@ import { authStore, commonStore } from '../../stores/index.js'
 import { http } from '../../services/http.js'
 import { route } from '../../utils/route.js'
 import { douMsg, douPageTo, showShareMenu } from '../../utils/ui.js'
-import { readQuoteToken } from '../../utils/checkout.js'
 import { pageTitle } from '../../utils/page_title.js'
 
 Page({
@@ -67,9 +66,12 @@ Page({
           is_default: e.detail.value.is_default,
         })
         .then(function (data) {
-          if (that.data.from == 'checkout') {
-            const quote = readQuoteToken() ? '&source=quote' : ''
-            wx.redirectTo({ url: '/pages/order/checkout?contact_id=' + data.contact_id + quote })
+          if (that.data.from === 'checkout' || that.data.from === 'book') {
+            const channel = that.getOpenerEventChannel()
+            if (channel.emit) {
+              channel.emit('contactSaved', data.contact_id)
+            }
+            wx.navigateBack()
           } else {
             douPageTo('/pages/user/contact')
           }

@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Core\Foundation\Middleware;
@@ -56,9 +57,10 @@ abstract class AbstractUserAuthMiddleware implements MiddlewareInterface, Parame
     public function setRouteParameters(array $params)
     {
         $mode = isset($params[0]) ? strtolower(trim((string) $params[0])) : '';
-        if (in_array($mode, array('public', 'optional', 'required'), true)) {
-            $this->routeModeOverride = $mode;
+        if (count($params) !== 1 || !in_array($mode, array('public', 'optional', 'required'), true)) {
+            throw new \LogicException('Invalid user_auth mode');
         }
+        $this->routeModeOverride = $mode;
     }
 
     public function __construct()
@@ -139,8 +141,11 @@ abstract class AbstractUserAuthMiddleware implements MiddlewareInterface, Parame
         $decision = UserAuthPolicy::resolve($module, $action, $sub, $parent, $this->authModes, $this->workRequired);
         $mode = $this->routeModeOverride !== null ? $this->routeModeOverride : $decision['mode'];
         $workRequired = (bool) $decision['workRequired'];
+        if ($workRequired) {
+            $mode = 'required';
+        }
 
-        // public：匿名直达，不解析登录态、不注入
+        // public：直接放行，保留本请求已有的身份上下文。
         if ($mode === 'public') {
             return $next();
         }

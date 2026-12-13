@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Core\Service\Attachment;
@@ -377,35 +378,35 @@ class AttachmentRepository
      * 杜绝跨身份越权 claim。
      *
      * @param mixed $module
-     * @param string $draftToken
+     * @param string|array $draftToken 草稿键或草稿键列表
      * @param string $itemId 真实业务主键（按字符串处理，dou_file.item_id 为 VARCHAR）
      * @param string $uploaderType admin / user / work
      * @param int $uploaderId
+     * @param string $type 非空时只认领指定用途
      * @return array 命中的 number 列表（用于 caller 后续把 main / content 字段写入业务表）
      */
-    public function claimByToken($module, $draftToken, $itemId, $uploaderType, $uploaderId)
+    public function claimByToken($module, $draftToken, $itemId, $uploaderType, $uploaderId, $type = '')
     {
-        if ($draftToken === '' || $uploaderId <= 0) {
+        $draftTokens = array_values(array_diff((array) $draftToken, array('')));
+        if (!$draftTokens || $uploaderId <= 0) {
             return array();
         }
         $db = DB::getFacadeRoot();
-        $rows = $db->table('file')
-            ->field('number')
-            ->where('module', $module)
-            ->where('draft_token', $draftToken)
-            ->where('uploader_type', $uploaderType)
-            ->where('uploader_id', $uploaderId)
-            ->where('status', 'draft')
-            ->select();
+        $query = function () use ($db, $module, $draftTokens, $uploaderType, $uploaderId, $type) {
+            $query = $db->table('file')
+                ->where('module', $module)
+                ->whereIn('draft_token', $draftTokens)
+                ->where('uploader_type', $uploaderType)
+                ->where('uploader_id', $uploaderId)
+                ->where('status', 'draft');
+
+            return $type === '' ? $query : $query->where('type', $type);
+        };
+        $rows = $query()->field('number')->select();
         if (empty($rows)) {
             return array();
         }
-        $db->table('file')
-            ->where('module', $module)
-            ->where('draft_token', $draftToken)
-            ->where('uploader_type', $uploaderType)
-            ->where('uploader_id', $uploaderId)
-            ->where('status', 'draft')
+        $updated = $query()
             ->data(array(
                 'item_id' => $itemId,
                 'status' => 'owned',
@@ -414,6 +415,9 @@ class AttachmentRepository
                 'last_used_at' => date('Y-m-d H:i:s'),
             ))
             ->update();
+        if ($type !== '' && $updated === false) {
+            throw new \RuntimeException('Could not claim draft attachments');
+        }
 
         $numbers = array();
         foreach ((array) $rows as $row) {

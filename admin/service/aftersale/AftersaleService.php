@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Admin\Service\Aftersale;
@@ -23,7 +24,6 @@ use Dou\Core\Foundation\Exception\DomainException;
 use Dou\Core\Foundation\Exception\RedirectException;
 use Dou\Core\Service\Aftersale\AftersaleRefundDispatcher;
 use Dou\Core\Service\Aftersale\AftersaleService as AftersaleCore;
-use Dou\Core\Service\Aftersale\AftersaleStatusTransition;
 use Dou\Core\Service\BaseService;
 use Dou\Core\Support\Arr;
 use Dou\Core\Support\Check;
@@ -41,21 +41,16 @@ class AftersaleService extends BaseService
     /** @var AftersaleCore */
     private $lib;
 
-    /** @var AftersaleStatusTransition */
-    private $transition;
-
     /** @var AftersaleRefundDispatcher */
     private $dispatcher;
 
     /**
      * @param AftersaleCore $lib
-     * @param AftersaleStatusTransition $transition 售后状态机
      * @param AftersaleRefundDispatcher $dispatcher 售后退款派发 / 网关退款收尾
      */
-    public function __construct(AftersaleCore $lib, AftersaleStatusTransition $transition, AftersaleRefundDispatcher $dispatcher)
+    public function __construct(AftersaleCore $lib, AftersaleRefundDispatcher $dispatcher)
     {
         $this->lib = $lib;
-        $this->transition = $transition;
         $this->dispatcher = $dispatcher;
     }
 
@@ -116,43 +111,55 @@ class AftersaleService extends BaseService
             ->applyDefaultOrder()
             ->paginate(25, $page, Util::normalizeQueryString($page_url));
 
+        $orderIdsByAftersale = array();
+        $userIds = array();
+        foreach ($result['list'] as $model) {
+            $orderIdsByAftersale[(int) $model->getRawAttribute('id')] = (int) $model->getRawAttribute('order_id');
+            $userIds[] = (int) $model->getRawAttribute('user_id');
+        }
+        $orders = array();
+        $users = array();
+        $orderItems = array();
+        $appliedItems = array();
+        if ($orderIdsByAftersale) {
+            $orderIds = array_values(array_unique($orderIdsByAftersale));
+            $orders = array_column((array) DB::table('order')->whereIn('id', $orderIds)->select(), null, 'id');
+            $users = array_column((array) DB::table('user')->field('id, user_sn, email')
+                ->whereIn('id', array_values(array_unique($userIds)))->select(), null, 'id');
+            $items = DB::table('order_item')->whereIn('order_id', $orderIds)->order('id DESC')->select();
+            foreach ((array) $items as $item) {
+                $orderItems[(int) $item['order_id']][] = $item;
+            }
+            $appliedItems = $this->lib->getAppliedItemsMap($orderIdsByAftersale, $orders, $orderItems);
+        }
+
         $aftersale_list = array();
         foreach ($result['list'] as $model) {
             $row = $model->toArray();
-            $order = DB::table('order')
-                ->field('order_sn, order_amount, shipped_at')
-                ->where('id', intval($row['order_id']))
-                ->find();
+            $orderId = (int) $row['order_id'];
+            $userId = (int) $row['user_id'];
 
-            if (!is_array($order)) {
-                $order = array(
-                    'order_id' => (int) $row['order_id'],
-                    'order_sn' => '',
-                    'order_amount' => '',
-                    'shipped_at' => '',
-                    'product' => array(
-                        'name' => '',
-                    ),
-                );
-            } else {
-                $order['order_id'] = (int) $row['order_id'];
-                $shippingTs = !empty($order['shipped_at']) ? strtotime($order['shipped_at']) : 0;
+            $order = array(
+                'order_id' => $orderId,
+                'order_sn' => '',
+                'order_amount' => '',
+                'shipped_at' => '',
+                'product' => array('name' => ''),
+            );
+            if (isset($orders[$orderId])) {
+                $order['order_sn'] = $orders[$orderId]['order_sn'];
+                $order['order_amount'] = $orders[$orderId]['order_amount'];
+                $shippingTs = !empty($orders[$orderId]['shipped_at']) ? strtotime($orders[$orderId]['shipped_at']) : 0;
                 $order['shipped_at'] = $shippingTs ? date('Y-m-d', $shippingTs) : '';
-                $itemName = DB::table('order_item')
-                    ->where('order_id', intval($row['order_id']))
-                    ->order('id ASC')
-                    ->value('name');
-                $order['product'] = array(
-                    'name' => $itemName ? $itemName : '',
-                );
+                if (!empty($orderItems[$orderId])) {
+                    $firstItem = end($orderItems[$orderId]);
+                    $order['product']['name'] = $firstItem['name'] ? $firstItem['name'] : '';
+                }
             }
 
-            $user = DB::table('user')
-                ->field('id, user_sn, email')
-                ->where('id', intval($row['user_id']))
-                ->find();
+            $user = isset($users[$userId]) ? $users[$userId] : null;
             if (is_array($user)) {
-                $user['user_id'] = (int) $row['user_id'];
+                $user['user_id'] = $userId;
             }
 
             $statusRaw = $model->getRawAttribute('status');
@@ -167,12 +174,8 @@ class AftersaleService extends BaseService
                 'user' => $user,
                 'currency_code' => $aftersaleCtx['code'],
                 'aftersale_money' => $refundedAmount > 0 ? Util::formatCurrency($refundedAmount, $aftersaleCtx) : '无退款',
-                'item_list' => $this->lib->getAftersaleItemList(
-                    $row['order_id'],
-                    $this->lib->getItemIdsByAftersaleId($aftersaleId)
-                ),
+                'item_list' => isset($appliedItems[$aftersaleId]) ? $appliedItems[$aftersaleId] : array(),
                 'reason' => $row['reason'],
-                'handle_record' => $this->lib->getHandleRecordByAftersaleId($aftersaleId),
                 'status' => array(
                     'value' => isset($statusFmt['value']) ? $statusFmt['value'] : $statusRaw,
                     'format' => Arr::get($statusFmt, 'format', ''),
@@ -227,6 +230,7 @@ class AftersaleService extends BaseService
             ? lang('aftersale_type_' . $typeRaw)
             : lang('aftersale_type_refund_only');
         $aftersale['requires_return'] = AftersaleType::requiresReturn($typeRaw);
+        $aftersale['whole_order'] = ($typeRaw === AftersaleType::CANCEL_ORDER);
 
         // 表单回填默认值：审核额优先，否则申请额（金额口径为订单币）
         $aftersaleCtx = currency()->contextForAftersale($aftersale);
@@ -264,11 +268,7 @@ class AftersaleService extends BaseService
             $aftersale['user']['user_id'] = (int) $aftersale['user_id'];
         }
 
-        $aftersale['item_list'] = $this->lib->getAftersaleItemList(
-            $aftersale['order_id'],
-            $this->lib->getItemIdsByAftersaleId($aftersaleId),
-            true
-        );
+        $aftersale['item_list'] = $this->lib->getAppliedItems($aftersale['order_id'], $aftersaleId);
         $aftersale['img_list'] = attachment()->gallery(
             'aftersale',
             $aftersale['id'],
@@ -279,7 +279,7 @@ class AftersaleService extends BaseService
         // 协商时间线 + 寄回物流 + 待确认网关退款
         $aftersale['timeline'] = $this->buildTimeline($aftersaleId);
         $aftersale['return_info'] = $this->buildReturnInfo($aftersaleId);
-        $aftersale['pending_refunds'] = $this->buildPendingRefunds((int) $aftersale['order']['order_id']);
+        $aftersale['pending_refunds'] = $this->buildPendingRefunds($aftersaleId, $aftersaleCtx);
 
         // 状态机可用动作（按当前态 + 类型）
         $aftersale['can_approve'] = ($statusRaw === AftersaleStatus::PENDING);
@@ -288,7 +288,7 @@ class AftersaleService extends BaseService
             AftersaleStatus::RETURN_SHIPPED,
             AftersaleStatus::RECEIVED,
             AftersaleStatus::REFUND_FAILED,
-        ), true);
+        ), true) && (!$aftersale['whole_order'] || $refundedAmount <= 0);
         $aftersale['can_receive'] = ($statusRaw === AftersaleStatus::RETURN_SHIPPED);
         $aftersale['can_dispatch'] = in_array($statusRaw, array(
             AftersaleStatus::APPROVED,
@@ -296,6 +296,7 @@ class AftersaleService extends BaseService
             AftersaleStatus::REFUND_FAILED,
         ), true);
         $aftersale['has_pending_refunds'] = !empty($aftersale['pending_refunds']);
+        $aftersale['can_dispatch'] = $aftersale['can_dispatch'] && !$aftersale['has_pending_refunds'];
 
         return array(
             'aftersale' => $aftersale,
@@ -362,15 +363,16 @@ class AftersaleService extends BaseService
     }
 
     /**
-     * 取该订单待确认的网关退款腿（dou_order_refund status=pending）。
+     * 取该售后单待确认的网关退款。
      *
-     * @param int $orderId
+     * @param int $aftersaleId 售后单 ID
+     * @param array $currencyContext 售后币种快照
      * @return array
      */
-    private function buildPendingRefunds($orderId)
+    private function buildPendingRefunds($aftersaleId, array $currencyContext)
     {
         $rows = DB::table('order_refund')
-            ->where('order_id', (int) $orderId)
+            ->where('aftersale_id', (int) $aftersaleId)
             ->where('status', 'pending')
             ->order('id DESC')
             ->select();
@@ -380,7 +382,7 @@ class AftersaleService extends BaseService
             $list[] = array(
                 'refund_sn' => (string) $row['refund_sn'],
                 'channel' => (string) $row['channel'],
-                'amount' => Util::formatPrice((float) $row['amount']),
+                'amount' => Util::formatCurrency((float) $row['amount'], $currencyContext),
                 'created_at' => ($createdAtTs = Util::toTimestamp($row['created_at'])) !== null ? date('Y-m-d H:i', $createdAtTs) : '',
             );
         }
@@ -414,63 +416,9 @@ class AftersaleService extends BaseService
      */
     public function approve($aftersaleId, $approvedAmount, $note, $adminId, $ip)
     {
-        $aftersaleId = (int) $aftersaleId;
-        $aftersale = DB::table('aftersale')->where('id', $aftersaleId)->find();
-        if (!$aftersale) {
-            throw new DomainException(lang('item_not_exist'), route('admin.aftersale'));
-        }
-        if ((string) $aftersale['status'] !== AftersaleStatus::PENDING) {
-            throw new DomainException(lang('aftersale_handle_wrong'), '');
-        }
-
-        $order = DB::table('order')->where('id', (int) $aftersale['order_id'])->find();
-        if (!$order || !OrderPolicy::isRefundable($order['module'])) {
-            throw new DomainException(lang('order_aftersale_not_supported'), '');
-        }
-        // 积分兑换订单不允许退款
-        if (isset($order['mode']) && (string) $order['mode'] === 'point') {
-            throw new DomainException(lang('order_aftersale_not_supported'), '');
-        }
-
-        $money = round((float) $approvedAmount, 2);
-        if ($money <= 0) {
-            throw new DomainException(lang('aftersale_money_invalid'), '');
-        }
-
-        DB::beginTransaction();
-        try {
-            // 锁售后单并复核状态，防止并发审核在「已同意」后再次改写金额
-            $lockedAftersale = DB::table('aftersale')->where('id', $aftersaleId)->lock('FOR UPDATE')->find();
-            if (!$lockedAftersale || (string) $lockedAftersale['status'] !== AftersaleStatus::PENDING) {
-                throw new DomainException(lang('aftersale_handle_wrong'), '');
-            }
-
-            // 锁订单行，串行化同一订单的金额校验
-            if (!DB::table('order')->where('id', (int) $lockedAftersale['order_id'])->lock('FOR UPDATE')->value('id')) {
-                throw new DomainException(lang('item_not_exist'), '');
-            }
-            $available = $this->dispatcher->availableRefundAmount((int) $lockedAftersale['order_id']);
-            if ($money > $available + 0.005) {
-                throw new DomainException(lang('aftersale_money_over_available'), '');
-            }
-
-            DB::table('aftersale')->where('id', $aftersaleId)->data(array('approved_amount' => $money))->update();
-            if (!$this->transition->changeStatus($aftersaleId, AftersaleStatus::APPROVED, 'approve', 'admin', (int) $adminId, (string) $ip, (string) $note)) {
-                throw new DomainException(lang('aftersale_handle_wrong'), '');
-            }
-
-            // 退货退款 → 待买家寄回；仅退款 → 停在 APPROVED 等待派发退款
-            if (AftersaleType::requiresReturn($lockedAftersale['type'])) {
-                if (!$this->transition->changeStatus($aftersaleId, AftersaleStatus::WAITING_RETURN, 'approve', 'admin', (int) $adminId, (string) $ip)) {
-                    throw new DomainException(lang('aftersale_handle_wrong'), '');
-                }
-            }
-
-            Aftersale::whereKey($aftersaleId)->update(array('admin_id' => (int) $adminId, 'handled_at' => date('Y-m-d H:i:s')));
-            DB::commit();
-        } catch (\Exception $e) {
-            DB::rollback();
-            throw $e;
+        $error = $this->dispatcher->approve($aftersaleId, $approvedAmount, $note, 'admin', (int) $adminId, (string) $ip);
+        if ($error !== '') {
+            throw new DomainException(lang($error), $this->showUrl($aftersaleId));
         }
 
         throw new RedirectException($this->showUrl($aftersaleId));
@@ -491,49 +439,8 @@ class AftersaleService extends BaseService
      */
     public function reject($aftersaleId, $note, $adminId, $ip)
     {
-        $aftersaleId = (int) $aftersaleId;
-        $aftersale = DB::table('aftersale')->where('id', $aftersaleId)->find();
-        if (!$aftersale) {
-            throw new DomainException(lang('item_not_exist'), route('admin.aftersale'));
-        }
-        $allowed = array(
-            AftersaleStatus::PENDING,
-            AftersaleStatus::RETURN_SHIPPED,
-            AftersaleStatus::RECEIVED,
-            AftersaleStatus::REFUND_FAILED,
-        );
-        $fromStatus = (string) $aftersale['status'];
-        if (!in_array($fromStatus, $allowed, true)) {
-            throw new DomainException(lang('aftersale_handle_wrong'), '');
-        }
-
-        if ($fromStatus === AftersaleStatus::REFUND_FAILED) {
-            // 关闭前释放 pending 网关退款，避免关单后网关晚到账造成账实不符
-            $this->dispatcher->failPendingRefunds($aftersaleId, 'aftersale closed by admin');
-            if (!$this->dispatcher->restoreOrderAfterRefundClosed($aftersaleId, 'admin', (int) $adminId, (string) $ip)) {
-                throw new DomainException(lang('aftersale_handle_wrong'), $this->showUrl($aftersaleId));
-            }
-        }
-
-        if (!$this->transition->changeStatus($aftersaleId, AftersaleStatus::REJECTED, 'reject', 'admin', (int) $adminId, (string) $ip, (string) $note)) {
-            throw new DomainException(lang('aftersale_handle_wrong'), '');
-        }
-
-        Aftersale::whereKey($aftersaleId)->update(array('admin_id' => (int) $adminId, 'handled_at' => date('Y-m-d H:i:s')));
-        // 售后被驳回，订单恢复可再申请；仍有其他未结售后时保留售后占位
-        $hasOtherOpen = DB::table('aftersale')
-            ->where('order_id', (int) $aftersale['order_id'])
-            ->where('status', 'NOT IN', AftersaleStatus::terminal())
-            ->exists();
-        if (!$hasOtherOpen) {
-            // 此前因同单其他售后未结而保持退款中的订单，在此一并收尾恢复
-            if (!$this->dispatcher->restoreOrderAfterRefundClosed($aftersaleId, 'admin', (int) $adminId, (string) $ip)) {
-                throw new DomainException(lang('aftersale_handle_wrong'), $this->showUrl($aftersaleId));
-            }
-            DB::table('order')->where('id', (int) $aftersale['order_id'])->data(array(
-                'aftersale_status' => 0,
-            ))->update();
-            $this->lib->restoreAftersaleEligibility((int) $aftersale['order_id']);
+        if (!$this->dispatcher->reject($aftersaleId, $note, 'admin', (int) $adminId, (string) $ip)) {
+            throw new DomainException(lang('aftersale_handle_wrong'), $this->showUrl($aftersaleId));
         }
 
         throw new RedirectException($this->showUrl($aftersaleId));
@@ -550,17 +457,8 @@ class AftersaleService extends BaseService
      */
     public function receive($aftersaleId, $adminId, $ip)
     {
-        $aftersaleId = (int) $aftersaleId;
-        $aftersale = DB::table('aftersale')->where('id', $aftersaleId)->find();
-        if (!$aftersale) {
-            throw new DomainException(lang('item_not_exist'), route('admin.aftersale'));
-        }
-        if ((string) $aftersale['status'] !== AftersaleStatus::RETURN_SHIPPED) {
-            throw new DomainException(lang('aftersale_handle_wrong'), '');
-        }
-
-        if (!$this->transition->changeStatus($aftersaleId, AftersaleStatus::RECEIVED, 'receive', 'admin', (int) $adminId, (string) $ip)) {
-            throw new DomainException(lang('aftersale_handle_wrong'), '');
+        if (!$this->dispatcher->receive($aftersaleId, 'admin', (int) $adminId, (string) $ip)) {
+            throw new DomainException(lang('aftersale_handle_wrong'), $this->showUrl($aftersaleId));
         }
 
         throw new RedirectException($this->showUrl($aftersaleId));
@@ -646,24 +544,8 @@ class AftersaleService extends BaseService
      */
     public function failGatewayRefund($aftersaleId, $adminId, $ip)
     {
-        $aftersaleId = (int) $aftersaleId;
-        $aftersale = DB::table('aftersale')->where('id', $aftersaleId)->find();
-        if (!$aftersale) {
-            throw new DomainException(lang('item_not_exist'), route('admin.aftersale'));
-        }
-        $allowed = array(AftersaleStatus::REFUNDING, AftersaleStatus::REFUND_FAILED);
-        if (!in_array((string) $aftersale['status'], $allowed, true)) {
-            throw new DomainException(lang('aftersale_handle_wrong'), '');
-        }
-
-        $this->dispatcher->failPendingRefunds($aftersaleId, 'manual by admin');
-
-        if ((string) $aftersale['status'] === AftersaleStatus::REFUNDING) {
-            if (!$this->transition->changeStatus($aftersaleId, AftersaleStatus::REFUND_FAILED, 'refund', 'admin', (int) $adminId, (string) $ip, '管理员标记网关退款失败')) {
-                throw new DomainException(lang('aftersale_handle_wrong'), $this->showUrl($aftersaleId));
-            }
-        } else {
-            $this->transition->writeLog($aftersaleId, 'refund_fail_mark', 'admin', (int) $adminId, '管理员标记网关退款失败', (string) $ip);
+        if (!$this->dispatcher->failGatewayRefund($aftersaleId, 'admin', (int) $adminId, (string) $ip)) {
+            throw new DomainException(lang('aftersale_handle_wrong'), $this->showUrl($aftersaleId));
         }
 
         throw new RedirectException($this->showUrl($aftersaleId));

@@ -30,6 +30,10 @@
       <view class="user-info-val" wx:if="{{dou.auth.is_vip && features.vip}}" data-url="/pages/vip/vip" bindtap="douNavigateTo">{{dou.user.level_name || lang.user_level_no}}</view>
       <view class="user-info-val" wx:else>{{dou.user.level_name || lang.user_level_no}}</view>
      </view>
+     <view class="user-info-row" wx:if="{{features.vip && dou.vip.state}}">
+      <view class="user-info-label">{{lang.vip}}</view>
+      <view class="user-info-val" data-url="/pages/vip/user" bindtap="douNavigateTo">{{dou.vip.text}} {{dou.vip.start_at}} ~ {{dou.vip.end_at}}</view>
+     </view>
     </view>
     <view class="user-edit bi bi-pencil-square" data-url="/pages/user/edit" bindtap="douNavigateTo"></view>
    </view>

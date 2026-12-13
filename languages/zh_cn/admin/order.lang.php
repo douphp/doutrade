@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 // 设置
@@ -24,6 +25,17 @@ $_LANG['order_item'] = '订单商品';
 $_LANG['order_shipping_select'] = '选择配送方式';
 $_LANG['order_tracking_submit'] = '填入快递单号';
 $_LANG['order_pay_check'] = '确认收款';
+$_LANG['order_pay_check_failed'] = '未能处理付款，请核对订单状态、付款流水及凭证。';
+$_LANG['order_cod_pending_receipt'] = '货到付款待收款';
+$_LANG['order_cod_confirm_receipt'] = '确认已经收到该订单的全额货款？';
+$_LANG['order_cod_confirm_return'] = '确认拒收退回并取消';
+$_LANG['order_manual_resolution_note'] = '填写核对说明';
+$_LANG['order_offline_ledger_missing'] = '此订单缺少线下支付流水，请先核对实际收款。';
+$_LANG['order_offline_verified_unpaid'] = '核实未收款并取消订单';
+$_LANG['order_cron_retry'] = '订单任务正在运行或执行失败，请稍后重试。';
+$_LANG['order_order_cron_key_lang'] = '订单定时任务密钥';
+$_LANG['order_order_cron_key_value'] = '';
+$_LANG['order_order_cron_key_cue'] = '每分钟通过 HTTPS POST 调用后台 order/cron，密钥放在 Authorization Bearer 请求头中。';
 $_LANG['order_retry_paid'] = '补发付款联动';
 $_LANG['order_retry_paid_success'] = '付款联动已重新执行，已发放的项目不会重复处理';
 $_LANG['order_retry_paid_invalid'] = '仅已付款 / 已完成的订单才能重新执行付款联动';
@@ -48,7 +60,9 @@ $_LANG['order_pay_time_out_error'] = '无法计算剩余支付时间';
 $_LANG['order_consignee'] = '收货信息';
 
 // 订单数据
+$_LANG['order_sn'] = '订单编号';
 $_LANG['order_order_sn'] = '订单编号';
+$_LANG['order_success'] = '订单提交成功';
 $_LANG['order_email'] = '会员名';
 $_LANG['order_point'] = '消耗积分';
 $_LANG['order_point_unit'] = '积分';
@@ -140,6 +154,8 @@ $_LANG['order_report_aov'] = '客单价';
 $_LANG['order_report_paying_users'] = '付费会员';
 $_LANG['order_report_new_paying_users'] = '新付费会员';
 $_LANG['order_report_refund_amount'] = '退款金额';
+$_LANG['order_report_non_sale_refund'] = '其中非销售退款';
+$_LANG['order_report_legacy_orders'] = '无支付明细的旧单';
 $_LANG['order_report_refund_rate'] = '退款率';
 $_LANG['order_report_net_revenue'] = '净销售额';
 $_LANG['order_report_compare_period'] = '上一周期';
@@ -174,3 +190,11 @@ $_LANG['order_report_order_sn'] = '订单号';
 $_LANG['order_report_refunded_at'] = '退款时间';
 
 $_LANG['uncategorized'] = '未分类';
+
+$_LANG['order_vip_pending'] = '已付款，VIP 开通处理中';
+$_LANG['order_vip_fulfilled'] = 'VIP 权益已发放';
+$_LANG['order_vip_manual_review'] = '已付款，VIP 天数待后台核对';
+$_LANG['order_vip_refunded'] = 'VIP 权益已退款';
+$_LANG['order_vip_reorder'] = '此订单缺少会员天数，请取消后重新购买';
+$_LANG['order_vip_days'] = '核实的 VIP 天数';
+$_LANG['order_vip_reason'] = '天数核实说明';

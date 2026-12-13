@@ -49,7 +49,7 @@ class PaypalProvider implements PaymentPluginProviderInterface
                 array(
                     'field' => 'seller_email',
                     'name' => 'paypal帐户',
-                    'desc' => '收款 paypal 账号。',
+                    'desc' => 'PayPal 账户的登录邮箱（收款账号）；异步通知地址由插件随支付请求自动提交，PayPal 后台无需填写。',
                     'value' => '',
                 ),
                 array(
@@ -65,6 +65,7 @@ class PaypalProvider implements PaymentPluginProviderInterface
                         '日元' => 'JPY',
                         '港元' => 'HKD',
                     ),
+                    'desc' => '买家实际支付的币种，需与 PayPal 账户支持的币种一致。',
                     'value' => 'USD',
                 ),
             ),

@@ -101,7 +101,7 @@
           <div class="form-item">
            <div class="form-label">{$lang.comment_image}</div>
            <div class="input-block">
-            {include file="inc/file_gallery.tpl" module="comment" prefix="gallery" item_id=$order_item_id draft_token="" list_html=$img_list_html}
+            {include file="inc/file_upload.tpl" variant="gallery" module="comment" target="gallery" item_id=$order_item_id draft_token="" list_html=$img_list_html max_count=3}
             <p class="cueGray" style="margin-top: 5px">{$lang.comment_image_cue}</p>
            </div>
           </div>

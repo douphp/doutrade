@@ -3,17 +3,20 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Api\Foundation\Routing;
 
+use Dou\Core\Foundation\Configuration\Config;
+use Dou\Core\Service\Snapshot\RestoreLock;
 use Dou\Core\Foundation\Api\ApiCodes;
 use Dou\Core\Foundation\Container\Container;
 use Dou\Core\Web\Http\ApiResponse;
@@ -55,14 +58,25 @@ class Router
         Cors::apply($request);
 
         $plan = ApiResolver::resolve($request, $container);
+        if ($plan->fqcn === \Dou\Api\Controller\Pay\PaymentNotifyController::class && $plan->method === 'notify') {
+            $retry = RestoreLock::paymentRetry(isset($plan->params['plugin_id']) ? $plan->params['plugin_id'] : '');
+            return RestoreLock::run(ROOT_PATH, LOCK_SH, function () use ($plan, $container, $retry) {
+                return RestoreLock::isActive(ROOT_PATH) ? $retry : Dispatcher::run($plan, $container);
+            }, $retry);
+        }
+        if (Config::get('site.site_closed', false) || RestoreLock::isActive(ROOT_PATH)) {
+            return ApiResponse::error(ApiCodes::SERVER_ERROR, lang('site_closed'), array(), 503);
+        }
         if ($plan->isMethodNotAllowed()) {
-            return ApiResponse::error(
+            $response = ApiResponse::error(
                 ApiCodes::NOT_FOUND,
                 'Method Not Allowed',
                 array(),
                 405,
                 array('allow' => $plan->allowedMethods)
             );
+            $response->setHeader('Allow', implode(', ', $plan->allowedMethods));
+            return $response;
         }
         if ($plan->isNotFound()) {
             return ApiResponse::error(ApiCodes::NOT_FOUND, 'Not Found', array(), 404);

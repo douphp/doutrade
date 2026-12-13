@@ -22,6 +22,7 @@
      <view class="btn-action gray" data-url="/pages/user/register" bindtap="douNavigateTo">{{lang.user_register_btn}}</view>
     </view>
    </form>
+   <navigator url="/pages/user/password_reset">{{lang.user_password_reset}}</navigator>
   </view>
   <view class="line-box">
    <view class="text">

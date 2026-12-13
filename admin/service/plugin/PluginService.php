@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Admin\Service\Plugin;
@@ -92,6 +93,10 @@ class PluginService extends BaseService
      */
     public function buildPluginListData()
     {
+        // 目录是「已安装」的唯一事实来源：用户手工删目录后，清除云端账本残留
+        $this->cloud->pruneMissingExtensionRecords('plugin');
+        $this->pruneMissingPluginRows();
+
         $plugin_list = array();
         $allMeta = array_merge(
             $this->paymentRegistry->allMeta(),
@@ -144,6 +149,34 @@ class PluginService extends BaseService
         }
 
         return $plugin_list;
+    }
+
+    /**
+     * 清理目录已不存在的插件启用记录。
+     *
+     * 插件目录被手工删除后，plugin 表中的启用记录不会出现在按目录构建的列表里，
+     * 后台也没有其它入口可以禁用或删除；插件列表页打开时按目录自愈。
+     *
+     * @return void
+     */
+    private function pruneMissingPluginRows()
+    {
+        if (!DB::tableExist('plugin')) {
+            return;
+        }
+
+        $root = $this->getPluginCoreDirectory();
+        $orphans = array();
+        foreach ((array) DB::table('plugin')->field('slug')->select() as $row) {
+            $slug = isset($row['slug']) ? trim((string) $row['slug']) : '';
+            if ($slug !== '' && !is_dir($root . $slug)) {
+                $orphans[] = $slug;
+            }
+        }
+
+        if ($orphans) {
+            Plugin::destroy($orphans);
+        }
     }
 
     /**
@@ -205,6 +238,8 @@ class PluginService extends BaseService
      */
     public function buildPluginInstallData(array $getRequest)
     {
+        $this->cloud->pruneMissingExtensionRecords('plugin');
+
         return array(
             'get' => urlencode(serialize($getRequest)),
             'localsite' => $this->cloud->localSitePayload('plugin'),
@@ -267,6 +302,9 @@ class PluginService extends BaseService
             'ver' => isset($meta['ver']) ? $meta['ver'] : '1.0',
             'plugin_group' => isset($meta['plugin_group']) ? $meta['plugin_group'] : '',
             'allow_client' => isset($meta['allow_client']) ? $meta['allow_client'] : 'ALL',
+            'callback_name' => isset($meta['callback_name']) ? (string) $meta['callback_name'] : lang('plugin_callback_url'),
+            'callback_url' => isset($meta['callback_url']) ? (string) $meta['callback_url'] : '',
+            'callback_desc' => isset($meta['callback_desc']) ? (string) $meta['callback_desc'] : '',
             'deprecated' => PluginClient::isDeprecated($pluginId),
             'config' => array(),
         );

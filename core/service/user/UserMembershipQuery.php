@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Core\Service\User;
@@ -191,74 +192,37 @@ class UserMembershipQuery extends BaseService
         }
 
         $now = time();
-        $activeRow = null;
-        $activeStartTs = 0;
-        $activeEndTs = 0;
-        $futureStartTs = null;
-        $maxEndTs = 0;
-        $maxEndStartTs = 0;
-
-        foreach ($rows as $row) {
-            $startTs = Util::toTimestamp(isset($row['start_at']) ? $row['start_at'] : null);
-            $endTs = Util::toTimestamp(isset($row['end_at']) ? $row['end_at'] : null);
-            if ($endTs === null) {
-                continue;
-            }
-
-            $startTs = $startTs === null ? 0 : (int) $startTs;
-            $endTs = (int) $endTs;
-            // 结束不晚于开始视为无效区间，与 VipStatus::classify 保持一致。
-            if ($startTs > 0 && $startTs >= $endTs) {
-                continue;
-            }
-
-            if ($endTs > $maxEndTs) {
-                $maxEndTs = $endTs;
-                $maxEndStartTs = $startTs;
-            }
-
-            if ($startTs <= $now && $endTs > $now && $endTs > $activeEndTs) {
-                $activeRow = $row;
-                $activeStartTs = $startTs;
-                $activeEndTs = $endTs;
-            }
-
-            if ($startTs > $now && ($futureStartTs === null || $startTs < $futureStartTs)) {
-                $futureStartTs = $startTs;
-            }
-        }
-
-        if ($maxEndTs <= 0) {
-            return array();
-        }
-
-        if ($activeRow !== null) {
-            $state = VipStatus::ACTIVE;
-            $status = 'yes';
-            $text = lang('vip_viping', 'VIP');
-            $class = 'viping';
-            $startTs = $activeStartTs;
-        } elseif ($futureStartTs !== null) {
-            $state = VipStatus::PENDING;
-            $status = 'no';
-            $text = lang('vip_vipending', 'VIP');
-            $class = 'vipend';
-            $startTs = $futureStartTs;
+        $period = VipStatus::continuousPeriod($rows, $now);
+        if ($period) {
+            $startTs = $period['start'];
+            $endTs = $period['end'];
+            $state = VipStatus::classify($startTs, $endTs, $now);
         } else {
+            $startTs = 0;
+            $endTs = 0;
+            foreach ($rows as $row) {
+                $start = (int) Util::toTimestamp($row['start_at']);
+                $end = (int) Util::toTimestamp($row['end_at']);
+                if ($end > $start && $end > $endTs) {
+                    $startTs = $start;
+                    $endTs = $end;
+                }
+            }
+            if ($endTs <= 0) {
+                return array();
+            }
             $state = VipStatus::EXPIRED;
-            $status = 'no';
-            $text = lang('vip_vipend', 'VIP');
-            $class = 'vipend';
-            $startTs = $maxEndStartTs;
         }
 
+        $active = $state === VipStatus::ACTIVE;
+        $labels = array(VipStatus::ACTIVE => 'vip_viping', VipStatus::PENDING => 'vip_vipending', VipStatus::EXPIRED => 'vip_vipend');
         return array(
-            'text' => $text,
-            'class' => $class,
-            'status' => $status,
+            'text' => lang($labels[$state], 'VIP'),
+            'class' => $active ? 'viping' : 'vipend',
+            'status' => $active ? 'yes' : 'no',
             'state' => $state,
             'start_at' => $startTs > 0 ? date('Y-m-d', $startTs) : '',
-            'end_at' => $maxEndTs > 0 ? date('Y-m-d', $maxEndTs) : '',
+            'end_at' => date('Y-m-d', $endTs),
         );
     }
 

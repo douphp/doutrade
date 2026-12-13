@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Admin\Controller\Cloud;
@@ -159,6 +160,10 @@ class CloudController extends BaseController
 
         if ($type === '' || $cloudId === '') {
             throw new DomainException(lang('illegal'), route('admin.setting'));
+        }
+
+        if ($type === 'system') {
+            $this->ensureAllAuthority();
         }
 
         // 离线升级不依赖云端接口：允许在未配置 cloud.api_base 的站点上继续（仅手动放置安装包）。
@@ -524,6 +529,11 @@ class CloudController extends BaseController
         $lockHeld = false;
 
         $updatedState = $session->withLock($installId, function ($state) use ($service, $step, &$response, $session, $runLock, $installId, &$lockHeld) {
+            if ($this->isSystemUpgradeState($state) && !$this->isSuperAdmin()) {
+                throw new \Dou\Core\Web\Http\HttpResponseException(
+                    $this->installStepJson(array('ok' => false, 'error' => lang('without')), 403)
+                );
+            }
             if (!empty($state['finished'])) {
                 $response['ok'] = true;
                 $response['finished'] = true;
@@ -693,6 +703,11 @@ class CloudController extends BaseController
         $installId = (string) $request->input('install_id', '');
         if (!$this->installSession->isValidId($installId)) {
             return $this->installStepJson(array('ok' => false, 'error' => lang('illegal')), 400);
+        }
+
+        $state = $this->installSession->load($installId);
+        if ($state && $this->isSystemUpgradeState($state) && !$this->isSuperAdmin()) {
+            return $this->installStepJson(array('ok' => false, 'error' => lang('without')), 403);
         }
 
         $percent = null;
@@ -1116,7 +1131,8 @@ class CloudController extends BaseController
      * 输出 update_cue 提示，不留白。
      * 可更新数量仍由 `/connect` 独立维护：`refreshUpdateNumber` 落库的 `update_number`
      * 在下一次后台请求由 UpdateBadgeBuilder 输出到 `$unum`。
-     * 关闭升级（`site.close_update`）时跳过云端调用，也不输出提示（页头 page_cue 已说明）。
+     * 关闭升级（`site.close_update`）仅停止自动检查与角标提示：更新片段仍正常拉取展示，
+     * 只是不再刷新 `update_number`（页头 page_cue 说明当前处于关闭状态）。
      *
      * @return Response
      */
@@ -1128,13 +1144,11 @@ class CloudController extends BaseController
         $pageCue = '';
         $canManage = $this->canManageUpdateNotice();
 
-        if (!$closeUpdate) {
-            $pageActions[] = array(
-                'href' => route('admin.cloud.snapshot'),
-                'text' => lang('snapshot_page_title'),
-                'style' => '',
-            );
-        }
+        $pageActions[] = array(
+            'href' => route('admin.cloud.snapshot'),
+            'text' => lang('snapshot_page_title'),
+            'style' => '',
+        );
 
         // 升级提示开关属于页面的轻量附加动作，放在标题行子动作区
         if ($canManage) {
@@ -1150,7 +1164,9 @@ class CloudController extends BaseController
                     'href' => route('admin.cloud.close_update'),
                     'text' => lang('cloud_close_update'),
                     'post' => true,
-                    'confirm' => lang('cloud_close_update_confirm'),
+                    // 走 dou-modal 确认弹窗
+                    'modal_confirm' => lang('cloud_close_update_confirm'),
+                    'modal_title' => lang('cloud_close_update'),
                     'style' => '',
                 );
             }
@@ -1167,19 +1183,17 @@ class CloudController extends BaseController
         $localsystem = $this->cloud->localSystemPayload();
         $localsite = $this->cloud->localSitePayload();
 
-        $updateHtml = '';
-        $updateCue = '';
+        // 角标：/connect 独立，与更新片段互不影响；关闭升级时不显示角标，无需刷新计数
         if (!$closeUpdate) {
-            // 角标：/connect 独立，与更新片段互不影响
             $this->cloudService->refreshUpdateNumber($localsite, $localsystem, true);
+        }
 
-            // 云端一次下发整块片段（link + 版本信息条 + 四段列表）
-            $updateHtml = (string) $this->cloudService->fetchUpdateHtml($localsite, $localsystem, time());
-
-            if ($updateHtml === '') {
-                // 请求失败或返回空：正常情况不会出现，必须明确告知而不是留白
-                $updateCue = lang('cloud_connect_failed');
-            }
+        // 云端一次下发整块片段（link + 版本信息条 + 四段列表）；关闭升级时仍正常拉取展示
+        $updateHtml = (string) $this->cloudService->fetchUpdateHtml($localsite, $localsystem, time());
+        $updateCue = '';
+        if ($updateHtml === '') {
+            // 请求失败或返回空：正常情况不会出现，必须明确告知而不是留白
+            $updateCue = lang('cloud_connect_failed');
         }
 
         // 升级风险提示行固定输出（与离线升级页同源文案），不随是否存在可更新项变化，
@@ -1271,6 +1285,28 @@ class CloudController extends BaseController
     }
 
     /**
+     * 根据服务端安装会话识别系统升级。
+     *
+     * @param array $state 安装会话
+     * @return bool
+     */
+    private function isSystemUpgradeState(array $state)
+    {
+        return isset($state['type']) && $state['type'] === 'system';
+    }
+
+    /**
+     * 判断当前管理员是否具有超级管理员权限。
+     *
+     * @return bool
+     */
+    private function isSuperAdmin()
+    {
+        $admin = auth('admin')->user();
+        return isset($admin['action_list']) && $admin['action_list'] === 'ALL';
+    }
+
+    /**
      * 后台超级管理员权限断言。
      *
      * @return void
@@ -1278,8 +1314,7 @@ class CloudController extends BaseController
      */
     private function ensureAllAuthority()
     {
-        $admin = auth('admin')->user();
-        if (!isset($admin['action_list']) || $admin['action_list'] !== 'ALL') {
+        if (!$this->isSuperAdmin()) {
             throw new DomainException(lang('without'), route('admin.setting'));
         }
     }

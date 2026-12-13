@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Core\Service\Config;
@@ -62,7 +63,10 @@ class SiteConfigAssembler extends BaseService
             $config[$row['name']] = $row['value'];
         }
 
-        $_ROOT_URL = !empty($config['domain']) ? $config['domain'] : $rootUrl;
+        $configuredRootUrl = !empty($config['domain']) ? (string) $config['domain'] : '';
+        $_ROOT_URL = $configuredRootUrl !== ''
+            ? $this->alignRootUrlScheme($configuredRootUrl, $rootUrl)
+            : $rootUrl;
 
         if ($publicFormatting) {
             if (!empty($config['qq'])) {
@@ -125,6 +129,30 @@ class SiteConfigAssembler extends BaseService
         }
 
         return $config;
+    }
+
+    /**
+     * 让配置域名跟随当前请求协议：仅把 http:// 升级为 https://，不做反向降级。
+     *
+     * 反代终止 TLS 时（nginx → 127.0.0.1:80），历史数据里的 config.domain 可能仍是
+     * http://。若当前请求已判定为 HTTPS（$requestRootUrl 以 https:// 开头），
+     * 输出到模板 / API 的 root_url、home_url、theme_url 等统一升级为 https，
+     * 避免混合内容与错误跳转；不写库，保持站点设置原值。
+     *
+     * @param string $rootUrl 配置域名
+     * @param string $requestRootUrl 当前请求根 URL（用于判定协议）
+     * @return string
+     */
+    private function alignRootUrlScheme($rootUrl, $requestRootUrl)
+    {
+        $rootUrl = (string) $rootUrl;
+        if ($rootUrl === '' || stripos((string) $requestRootUrl, 'https://') !== 0) {
+            return $rootUrl;
+        }
+        if (stripos($rootUrl, 'http://') === 0) {
+            return 'https://' . substr($rootUrl, 7);
+        }
+        return $rootUrl;
     }
 
     /**

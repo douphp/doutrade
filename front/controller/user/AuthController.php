@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Front\Controller\User;
@@ -20,8 +21,7 @@ use Dou\Core\Foundation\Configuration\Config;
 use Dou\Core\Foundation\Exception\DomainException;
 use Dou\Core\Infra\Security\Captcha;
 use Dou\Core\Service\User\UserAuthService;
-use Dou\Core\Service\User\UserLogAction;
-use Dou\Core\Support\Arr;
+use Dou\Core\Service\User\UserPasswordService;
 use Dou\Core\Support\Check;
 use Dou\Core\Support\Honeypot;
 use Dou\Core\Web\Http\Request;
@@ -35,6 +35,7 @@ use Dou\Front\Service\Nav\NavigationBuilder;
 use Dou\Front\Service\Seo\BreadcrumbBuilder;
 use Dou\Front\Service\Seo\SeoResolver;
 use Dou\Front\Service\User\LoginService;
+use Dou\Front\Service\User\PasswordResetService;
 use Dou\Front\Service\User\RegistrationService;
 use Dou\Front\Service\User\UserCenterPresenter;
 
@@ -143,7 +144,7 @@ class AuthController extends BaseController
 
             // 数据
             'token' => csrf()->generate('user_register'),
-            'captcha_token' => $this->captcha->tokenSet(),
+            'captcha_token' => $this->captcha->tokenSet('register'),
             'head' => lang('user_register'),
             'sns_token' => $request->digits('sns_token'),
             'user_register_cue_0' => preg_replace('/d%/Ums', (Config::get('param.login_mode') === 'mobile' ? lang('user_mobile') : lang('user_email')), lang('user_register_cue_0')),
@@ -185,15 +186,10 @@ class AuthController extends BaseController
         if ($checkVerification) {
             $verificationInput = isset($post['verification']) ? (string) $post['verification'] : '';
             $accountInput = isset($post[$field]) ? (string) $post[$field] : '';
-            $verificationData = Session::arr('verification');
-            $errors = array();
-            if (!hash_equals(md5($verificationInput . DOU_SHELL), (string) Arr::get($verificationData, 'code', '')) || $accountInput != Arr::get($verificationData, 'account', '')) {
-                $errors['verification'] = lang('verification_wrong');
-            } elseif (!$this->captcha->ontime()) {
-                $errors['verification'] = lang('verification_outtime');
-            }
-            if (!empty($errors)) {
-                throw new DomainException(reset($errors), '', '', '', $errors);
+            $error = $this->captcha->consumeCode('register', $useEmailMode ? 'email' : 'sms', $accountInput, $verificationInput);
+            if ($error !== '') {
+                $message = lang($error);
+                throw new DomainException($message, '', '', '', array('verification' => $message));
             }
         }
 
@@ -309,7 +305,8 @@ class AuthController extends BaseController
         if (Config::get('site.captcha', false)) {
             $captchaValue = $request->captcha('captcha');
             if (!$this->captcha->verify($captchaValue)) {
-                $errors['captcha'] = lang('captcha_wrong');
+                $message = lang('captcha_wrong');
+                throw new DomainException($message, '', '', '', array('captcha' => $message));
             }
         }
 
@@ -371,6 +368,7 @@ class AuthController extends BaseController
         }
 
         $returnUrl = $request->input('return_url') ? $request->input('return_url') : (isset($_SERVER['HTTP_REFERER']) ? urlencode($_SERVER['HTTP_REFERER']) : HOME_URL);
+        $returnUrl = $this->safeReturnUrl($returnUrl, HOME_URL);
 
         $urHere = $this->breadcrumb->build('user', 'user_login_phone');
 
@@ -386,7 +384,7 @@ class AuthController extends BaseController
 
             // 数据
             'token' => csrf()->generate('user_login_phone'),
-            'captcha_token' => $this->captcha->tokenSet(),
+            'captcha_token' => $this->captcha->tokenSet('login'),
             'head' => lang('user_login_phone'),
             'return_url' => $returnUrl,
         ]);
@@ -408,41 +406,20 @@ class AuthController extends BaseController
 
         $formRequest->validated();
 
-        $verificationData = Session::arr('verification');
-        $errors = array();
+        $mobile = (string) $request->post('mobile', '');
+        $error = $this->captcha->consumeCode('login', 'sms', $mobile, (string) $request->post('verification', ''));
+        if ($error !== '') {
+            $message = lang($error);
+            throw new DomainException($message, '', '', '', array('verification' => $message));
+        }
 
-        // 凭据验证（业务层）：仅校验，不写登录态。手机号未对应账号时由 service 自动创建。
-        $result = $this->loginService->validatePhoneLogin(
-            (string) $request->post('mobile', ''),
-            (string) $request->post('verification', ''),
-            Arr::get($verificationData, 'code', ''),
-            Arr::get($verificationData, 'account', ''),
-            $this->captcha->ontime(),
-            Session::get('promotion_user_sn'),
-            (string) $request->ip()
-        );
+        $result = $this->loginService->validatePhoneLogin($mobile, Session::get('promotion_user_sn'), (string) $request->ip());
         if (!empty($result['errors'])) {
-            $errors = $result['errors'];
-            // 验证码错误累计 3 次清空 verification session（防爆破）
-            if (isset($errors['verification'])) {
-                $attempts = intval(Session::get('verification_attempts', 0)) + 1;
-                Session::set('verification_attempts', $attempts);
-                if ($attempts >= 3) {
-                    Session::del('verification');
-                    Session::del('verification_attempts');
-                }
-            }
+            throw new DomainException(reset($result['errors']), '', '', '', $result['errors']);
         }
 
-        if (!empty($errors)) {
-            throw new DomainException(reset($errors), '', '', '', $errors);
-        }
-
-        Session::del('verification');
-        Session::del('verification_attempts');
         Session::del('promotion_user_sn');
-
-        auth('front')->login($result['user']);
+        auth('front')->login($result['user'], (bool) $request->post('remember'));
 
         $userId = (int) $result['user']['id'];
 
@@ -451,7 +428,7 @@ class AuthController extends BaseController
             && DB::table('work')->where('user_id', $userId)->value('user_id')) {
             $redirectUrl = route('work');
         }
-        return $this->respond($request, $redirectUrl);
+        return $this->respond($request, $this->safeReturnUrl((string) $request->post('return_url', ''), $redirectUrl));
     }
 
     /**
@@ -468,25 +445,24 @@ class AuthController extends BaseController
         }
 
         $act = $request->rec('act', 'default');
-        $userInfo = null;
-        $passwordResetCheckCue = '';
-        $token = '';
 
         if ($act === 'password') {
-            // 只认一次性验证标记：验证码路径由 verificationPost 写入，邮件链接路径在此校验 token 后写入
-            $reset = $this->resolvePasswordResetVerification($request);
+            $uid = $request->integer('uid', 0);
+            $code = (string) $request->query('code', '');
+            if ($uid > 0 || $code !== '') {
+                $reset = $uid > 0 && $code !== '' ? (new PasswordResetService())->authorizeMail($uid, $code) : null;
+                if ($reset === null) {
+                    throw new DomainException(lang('verification_wrong'), route('user.password_reset'));
+                }
+                Session::set('password_reset_verified', $reset);
+                return redirect(route('user.password_reset', array(), array('query' => array('act' => 'password'))));
+            }
+            $reset = $this->passwordResetGrant();
             if ($reset === null) {
                 throw new DomainException(lang('verification_wrong'), route('user.password_reset'));
             }
-            $userInfo = DB::table('user')->where('id', (int) $reset['user_id'])->find();
-            if (!is_array($userInfo)) {
-                throw new DomainException(lang('illegal'), route('user.password_reset'));
-            }
-            $token = csrf()->generate('user_password_reset');
-            $passwordResetCheckCue = preg_replace('/d%/Ums', (string) $reset['account'], lang('user_password_reset_check_cue'));
-        } else {
-            $token = csrf()->generate('user_password_reset');
         }
+        $token = csrf()->generate('user_password_reset');
 
         $urHere = $this->breadcrumb->build('user', 'user_password_reset');
         $viewData = array(
@@ -503,11 +479,6 @@ class AuthController extends BaseController
             'act' => $act,
             'token' => $token,
         );
-        if ($act === 'password') {
-            $viewData['user_password_reset_check_cue'] = $passwordResetCheckCue;
-            $viewData['user_info'] = $userInfo;
-        }
-
         return $this->view('user_passport.dwt', $viewData);
     }
 
@@ -527,27 +498,18 @@ class AuthController extends BaseController
 
         $formRequest->validated();
 
-        $act = $request->rec('act', 'default');
-        if ($act !== 'password') {
-            $act = 'default';
-        }
+        $act = $request->post('act', 'default');
 
-        if ($act === 'default') {
+        if ($act !== 'password') {
             if (Honeypot::isFilled($request->post(Honeypot::FIELD_NAME, ''))
                 || Honeypot::failsTiming($request->post(Honeypot::TIMESTAMP_FIELD, ''), time(), Honeypot::MIN_SECONDS, Honeypot::MAX_SECONDS)
             ) {
                 throw new DomainException(lang('illegal'), route('user.password_reset'));
             }
 
-            $username = (string) $request->post('username', '');
-            if (Check::email($username)) {
-                if (!DB::table('user')->where('email', $username)->value('id')) {
-                    throw new DomainException(lang('user_password_reset_email_no_exist'), route('user.password_reset'));
-                }
-            } else {
-                if (!DB::table('user')->where('mobile', $username)->value('id')) {
-                    throw new DomainException(lang('user_password_reset_mobile_no_exist'), route('user.password_reset'));
-                }
+            $username = trim((string) $request->post('username', ''));
+            if (!Check::email($username) && !Check::mobile($username)) {
+                throw new DomainException(lang('user_username_cue'), route('user.password_reset'));
             }
 
             $captchaVal = $request->captcha('captcha');
@@ -555,135 +517,44 @@ class AuthController extends BaseController
                 throw new DomainException(lang('captcha_wrong'), route('user.password_reset'));
             }
 
-            // 新一轮找回必须清掉上一轮验证状态，避免旧标记复用
             Session::del('password_reset_verified');
-            Session::del('check_account');
-            Session::del('verification');
-            Session::del('verification_attempts');
-            Session::del('verify_verification_attempts');
+            Session::del('password_reset_version');
             Session::set('verification_purpose', 'password_reset');
             Session::set('action_account', $username);
             Session::set('verification_next_url', route('user.password_reset', [], ['query' => ['act' => 'password']]));
             return redirect(route('user.verify.verification'));
         }
 
-        $reset = $this->resolvePasswordResetVerification($request);
+        $reset = $this->passwordResetGrant();
         if ($reset === null) {
             throw new DomainException(lang('verification_wrong'), route('user.password_reset'));
         }
 
-        $userId = (int) $reset['user_id'];
-        $user = DB::table('user')->where('id', $userId)->find();
-        if (!is_array($user)) {
-            throw new DomainException(lang('illegal'), route('user.password_reset'));
+        $user = (new UserPasswordService())->writePassword((int) $reset['user_id'], (string) $request->post('password', ''), '', $reset);
+        if (!$user) {
+            Session::del('password_reset_verified');
+            throw new DomainException(lang('verification_wrong'), route('user.password_reset'));
         }
 
-        $newPassword = (string) $request->post('password', '');
-        $updateData = array(
-            'password' => password_hash($newPassword, PASSWORD_BCRYPT),
-            'reset_token' => '',
-            'reset_token_expires_at' => null,
-        );
-        $affected = DB::table('user')->where('id', $userId)->data($updateData)->update();
-        if ($affected === false) {
-            throw new DomainException(lang('operation_failed', '操作失败，请重试'), route('user.password_reset'));
-        }
-
-        // 重置后吊销全部会话凭证；当前浏览器也清掉 remember-me cookie
-        $authService = new UserAuthService();
-        $authService->revokeAllSessions($userId);
-        $authService->deleteCookie(DOU_TOKEN);
-        audit()->writeUserLog($userId, UserLogAction::PASSWORD_CHANGE, 1);
-        $this->clearPasswordResetState();
+        (new UserAuthService())->deleteCookie(DOU_TOKEN);
+        Session::del('password_reset_verified');
+        Session::del('password_reset_version');
+        Session::del('action_account');
+        Session::del('verification_purpose');
+        Session::del('verification_next_url');
 
         return message()->respond(lang('user_password_reset_success'), route('user.login'), 15);
     }
 
     /**
-     * 解析找回密码的“已验证”状态。
+     * 读取当前浏览器获得的重置授权。
      *
-     * 优先校验邮件链接中的 uid/code；否则读取 verificationPost 写入的一次性 session 标记。
-     *
-     * @param Request $request
-     * @return array|null {user_id, account, at, source}
+     * @return array|null 未过期的授权
      */
-    private function resolvePasswordResetVerification(Request $request)
+    private function passwordResetGrant()
     {
-        $uid = $request->integer('uid', 0);
-        $code = (string) $request->input('code', '');
-
-        if ($uid > 0 || $code !== '') {
-            if ($uid <= 0 || $code === '') {
-                return null;
-            }
-            $user = DB::table('user')->where('id', $uid)->find();
-            if (!is_array($user) || empty($user['reset_token']) || empty($user['reset_token_expires_at'])) {
-                return null;
-            }
-            $expires = strtotime((string) $user['reset_token_expires_at']);
-            if ($expires === false || $expires <= time()) {
-                return null;
-            }
-            if (!hash_equals((string) $user['reset_token'], hash('sha256', $code))) {
-                return null;
-            }
-
-            $account = !empty($user['email']) ? (string) $user['email'] : (string) $user['mobile'];
-            if ($account === '') {
-                return null;
-            }
-            $flag = array(
-                'user_id' => (int) $user['id'],
-                'account' => $account,
-                'at' => time(),
-                'source' => 'email_token',
-            );
-            Session::set('password_reset_verified', $flag);
-            Session::set('check_account', $account);
-
-            return $flag;
-        }
-
-        $flag = Session::arr('password_reset_verified');
-        if ($this->isValidPasswordResetFlag($flag)) {
-            return $flag;
-        }
-
-        return null;
-    }
-
-    /**
-     * @param mixed $flag
-     * @return bool
-     */
-    private function isValidPasswordResetFlag($flag)
-    {
-        if (!is_array($flag)) {
-            return false;
-        }
-        $userId = isset($flag['user_id']) ? (int) $flag['user_id'] : 0;
-        $account = isset($flag['account']) ? trim((string) $flag['account']) : '';
-        $at = isset($flag['at']) ? (int) $flag['at'] : 0;
-
-        return $userId > 0 && $account !== '' && $at > 0 && (time() - $at) <= 600;
-    }
-
-    /**
-     * 清理找回密码相关 session，避免旧标记复用。
-     *
-     * @return void
-     */
-    private function clearPasswordResetState()
-    {
-        Session::del('password_reset_verified');
-        Session::del('check_account');
-        Session::del('verification');
-        Session::del('verification_attempts');
-        Session::del('verify_verification_attempts');
-        Session::del('action_account');
-        Session::del('verification_purpose');
-        Session::del('verification_next_url');
-        Session::del('verid');
+        $grant = Session::arr('password_reset_verified');
+        return !empty($grant['expires_at']) && $grant['expires_at'] > time() ? $grant : null;
     }
 
     /**

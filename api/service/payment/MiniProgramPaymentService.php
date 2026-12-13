@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Api\Service\Payment;
@@ -24,7 +25,6 @@ use Dou\Core\Infra\Plugin\Contract\MiniProgramPaymentProviderInterface;
 use Dou\Core\Infra\Plugin\Dto\MiniProgramPaymentContext;
 use Dou\Core\Infra\Plugin\Dto\PaymentRequest;
 use Dou\Core\Infra\Plugin\PluginClient;
-use Dou\Core\Service\Order\OrderCheckoutOptions;
 use Dou\Core\Service\Order\OrderService as OrderCore;
 use Dou\Core\Service\Payment\PaymentService;
 use Dou\Front\Service\Order\CashierService;
@@ -186,41 +186,31 @@ class MiniProgramPaymentService
 
         $this->paymentService->closePendingWalletIntents($orderSn, 'wallet payment disabled');
 
-        $remaining = $this->cashierService->remainingAmount($order);
-        if ($remaining <= 0) {
+        try {
+            $payment = $this->paymentService->prepareAttempt($userId, $orderSn, $payId, PluginClient::MP);
+        } catch (\Exception $e) {
+            Log::orderEvent('payment_start_failed', array('order_sn' => $orderSn, 'gateway' => $payId, 'client' => PluginClient::MP, 'reason' => 'attempt_write_failed'), 'error');
+            throw new DomainException(lang('order_payment_start_failed'));
+        }
+        if (!$payment) {
+            throw new DomainException(lang('order_status_cannot_pay'));
+        }
+        if ((float) $payment['amount'] <= 0) {
             if ($this->paymentService->tryFinalizeOrder($orderSn)) {
                 return array('type' => 'paid', 'payment_sn' => '');
             }
             throw new DomainException(lang('order_payment_invalid', lang('illegal')));
         }
 
-        $orderCtx = currency()->contextForOrder($order);
-        $timeoutMin = OrderCheckoutOptions::payTimeoutMinutes();
-        $orderId = isset($order['order_id']) ? (int) $order['order_id'] : (int) $order['id'];
-
-        // 同一金额的 pending 尝试复用，避免重复拉起多笔可支付订单。
-        $existing = $this->paymentService->findActivePending($orderId);
-        if (is_array($existing)
-            && !$this->isExpired($existing)
-            && (string) $existing['gateway'] === $payId
-            && abs((float) $existing['amount'] - $remaining) < 0.005
-        ) {
-            $paymentSn = (string) $existing['payment_sn'];
-        } else {
-            // 仅关闭同一网关的旧尝试；不同网关可能已在第三方侧下单，不能贸然关闭。
-            if (is_array($existing) && (string) $existing['gateway'] === $payId) {
-                $this->paymentService->markClosed((string) $existing['payment_sn'], 'payment attempt replaced');
-            }
-            $payment = $this->paymentService->createForOrder(
-                $orderId,
-                (string) $order['order_sn'],
-                $payId,
-                $remaining,
-                time() + $timeoutMin * 60,
-                isset($orderCtx['code']) ? $orderCtx['code'] : '',
-                currency()->toBase($remaining, $orderCtx)
-            );
-            $paymentSn = (string) $payment['payment_sn'];
+        $paymentSn = (string) $payment['payment_sn'];
+        $logContext = array('order_sn' => $orderSn, 'payment_sn' => $paymentSn, 'gateway' => $payId, 'client' => PluginClient::MP);
+        $data = $this->paymentService->requestData($payment);
+        if ($payment['reused'] && isset($data['mini_action']) && is_array($data['mini_action'])) {
+            Log::orderEvent('payment_started', $logContext + array('result' => 'reused'));
+            return $data['mini_action'];
+        }
+        if ($payment['reused'] && $payId !== 'offlinepay') {
+            throw new DomainException(lang('order_pay_confirming', lang('order_status_cannot_pay')));
         }
 
         $registry = Module::make('plugin.registry_aggregator');
@@ -241,35 +231,24 @@ class MiniProgramPaymentService
         try {
             $action = $provider->startMiniProgram(
                 new PaymentRequest(
-                    $payId,
-                    $paymentSn,
-                    (string) $order['order_sn'],
-                    $remaining,
-                    isset($orderCtx['code']) ? $orderCtx['code'] : ''
+                    $payId, $paymentSn, $orderSn, (float) $payment['amount'], (string) $payment['currency_code'], strtotime($payment['expired_at'])
                 ),
                 $context
             );
+            if (!is_array($action) || empty($action['type']) || (string) $action['type'] === 'none') {
+                throw new DomainException(lang('order_payment_start_failed'));
+            }
+            $action['payment_sn'] = $paymentSn;
+            if (!$this->paymentService->saveRequestData($paymentSn, array('mini_action' => $action))) {
+                throw new DomainException(lang('order_payment_start_failed'));
+            }
         } catch (\Exception $e) {
             throw $this->providerFailure($e, $paymentSn, $orderSn, $payId);
         } catch (\Throwable $e) {
             throw $this->providerFailure($e, $paymentSn, $orderSn, $payId);
         }
 
-        if (!is_array($action) || empty($action['type'])) {
-            $this->paymentService->markClosed($paymentSn, 'provider start returned empty');
-            throw new DomainException(lang('order_payment_start_failed'));
-        }
-        if ((string) $action['type'] === 'none') {
-            $this->paymentService->markClosed($paymentSn, 'provider returned none');
-            throw new DomainException(lang('order_payment_start_failed'));
-        }
-
-        // 网关启动成功后再落支付方式，避免失败时残留错误 pay_id。
-        $this->order->writePayId((string) $order['order_sn'], $payId);
-
-        if (!isset($action['payment_sn']) || (string) $action['payment_sn'] === '') {
-            $action['payment_sn'] = $paymentSn;
-        }
+        Log::orderEvent('payment_started', $logContext + array('result' => 'created'));
 
         return $action;
     }
@@ -285,17 +264,9 @@ class MiniProgramPaymentService
      */
     private function providerFailure($e, $paymentSn, $orderSn, $payId)
     {
-        $this->paymentService->markClosed($paymentSn, 'provider start failed: ' . $e->getMessage());
-        Log::error('mini program payment provider start failed', array(
-            'channel' => 'order',
-            'module' => 'order',
-            'payload' => array(
-                'order_sn' => $orderSn,
-                'pay_id' => $payId,
-                'payment_sn' => $paymentSn,
-                'error' => $e->getMessage(),
-            ),
-        ));
+        $this->paymentService->markClosed($paymentSn, 'provider start failed');
+        Log::orderEvent('payment_start_failed', array('order_sn' => $orderSn, 'payment_sn' => $paymentSn,
+            'gateway' => $payId, 'client' => PluginClient::MP, 'reason' => 'gateway_start_failed'), 'error');
 
         return $e instanceof DomainException ? $e : new DomainException(lang('order_payment_start_failed'));
     }
@@ -318,17 +289,4 @@ class MiniProgramPaymentService
         return $paymentRegistry->provider($slug);
     }
 
-    /**
-     * @param array $payment
-     * @return bool
-     */
-    private function isExpired(array $payment)
-    {
-        if (empty($payment['expired_at'])) {
-            return false;
-        }
-        $ts = strtotime((string) $payment['expired_at']);
-
-        return $ts !== false && $ts <= time();
-    }
 }

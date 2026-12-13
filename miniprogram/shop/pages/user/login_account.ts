@@ -5,6 +5,8 @@ import { http } from '../../services/http.js'
 import { route } from '../../utils/route.js'
 import { douMsg } from '../../utils/ui.js'
 import { pageTitle } from '../../utils/page_title.js'
+import { bookingQuery, returnToBooking } from '../../utils/book_login.js'
+import { returnToAigcAfterLogin } from '../../utils/aigc_login.js'
 
 Page({
   data: {
@@ -14,7 +16,8 @@ Page({
     showTermCue: false,
   } as Record<string, any>,
 
-  onLoad() {
+  onLoad(options) {
+    this.setData({ bookingQuery: bookingQuery(options) })
     this.storeBindings = createStoreBindings(this, {
       store: commonStore,
       fields: ['site', 'lang', 'data', 'param', 'features'],
@@ -54,7 +57,6 @@ Page({
       .post(route('user.login_post'), {
         username: e.detail.value.username,
         password: e.detail.value.password,
-        sns: wx.getStorageSync('sns'),
       })
       .then(function (data) {
         that.setData({ errorMsg: '', wrong: {} })
@@ -63,6 +65,8 @@ Page({
           token: data.user.token,
           user_id: data.user.user_id,
         })
+
+        if (returnToBooking(that.data.bookingQuery) || returnToAigcAfterLogin()) return
 
         if (data.dou && data.dou.auth && data.dou.auth.is_work) {
           wx.setStorageSync('work', true)
@@ -89,7 +93,12 @@ Page({
   },
 
   douNavigateTo(e: WechatMiniprogram.TouchEvent) {
-    wx.navigateTo({ url: e.currentTarget.dataset.url })
+    const url = String(e.currentTarget.dataset.url)
+    if (this.data.bookingQuery && /^\/pages\/user\/login_(weixin|phone|account)$/.test(url)) {
+      wx.redirectTo({ url: url + '?' + this.data.bookingQuery })
+      return
+    }
+    wx.navigateTo({ url })
   },
 
   douSwitchTab(e: WechatMiniprogram.TouchEvent) {

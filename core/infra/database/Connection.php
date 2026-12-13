@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Core\Infra\Database;
@@ -51,6 +52,8 @@ class Connection
     private $debug_mode = false;
     /** @var int 最近一次 fnExecute 导入中执行失败的语句数 */
     private $import_failed_count = 0;
+    /** @var string 最近一次 fnExecute 导入中第一条失败语句的错误文本（全部成功时为空串） */
+    private $import_first_error = '';
     /** @var string 最近一次 query() 失败时的 mysqli 原始错误文本（成功时清空） */
     private $last_error = '';
     /** @var array 表存在性探测缓存（表名 => bool），避免同请求内重复 SHOW TABLES */
@@ -750,9 +753,10 @@ class Connection
      * 还原），结束后恢复原 sql_mode，不影响导入之外的业务写入校验。
      *
      * @param mixed $sql 参数sql。
+     * @param bool $stopOnError 遇到第一条失败语句时停止导入。
      * @return bool 是否全部语句执行成功
      */
-    public function fnExecute($sql)
+    public function fnExecute($sql, $stopOnError = false)
     {
         $saved_mode = $this->getOne("SELECT @@SESSION.sql_mode");
         $restore_mode = false;
@@ -785,6 +789,9 @@ class Connection
                         if ($first_error === '') {
                             $first_error = mysqli_error($this->dou_link);
                         }
+                        if ($stopOnError) {
+                            break;
+                        }
                     }
                 }
             }
@@ -804,6 +811,7 @@ class Connection
         }
 
         $this->import_failed_count = $failed;
+        $this->import_first_error = $first_error;
         if ($failed > 0) {
             Log::error('SQL 导入存在执行失败的语句', array(
                 'channel' => 'system',
@@ -823,6 +831,19 @@ class Connection
     public function getImportFailedCount()
     {
         return $this->import_failed_count;
+    }
+
+    /**
+     * 获取最近一次 fnExecute 导入中第一条失败语句的 mysqli 错误文本。
+     *
+     * 与 {@see getLastError()} 的区别：本方法只保留导入期间的首条失败，不会被导入
+     * 收尾的 sql_mode / FOREIGN_KEY_CHECKS 语句覆盖，供恢复 / 升级把库端原因直接告知用户。
+     *
+     * @return string 全部成功时为空串
+     */
+    public function getImportFirstError()
+    {
+        return $this->import_first_error;
     }
 
     /**
@@ -2807,7 +2828,12 @@ class Connection
         // 调整分页链接样式
         if (!defined('IS_ADMIN') && $rewrite_enabled && !$close_rewrite) {
             $get_page = '/o';
-            if ($get) {
+            $query_at = strpos((string) $page_url, '?');
+            if ($query_at !== false) {
+                $query = substr($page_url, $query_at);
+                $page_url = substr($page_url, 0, $query_at);
+                $get = $query . ($get ? '&' . ltrim($get, '?&') : '');
+            } elseif ($get) {
                 $get = preg_replace('/&/', '?', $get, 1);
                 $get = '/' . $get;
             }

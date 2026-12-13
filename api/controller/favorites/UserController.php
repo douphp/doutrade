@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Api\Controller\Favorites;
@@ -85,7 +86,9 @@ class UserController extends BaseController
         $favorites_list = isset($result['favorites_list']) ? (array) $result['favorites_list'] : array();
         foreach ($favorites_list as $k => $row) {
             $moduleId = isset($row['module_id']) ? $row['module_id'] : 'product';
-            $favorites_list[$k]['url'] = Url::urlMini($moduleId, isset($row['item_id']) ? $row['item_id'] : 0);
+            $favorites_list[$k]['url'] = empty($row['is_offline'])
+                ? Url::urlMini($moduleId, isset($row['item_id']) ? $row['item_id'] : 0)
+                : '';
             unset($favorites_list[$k]['del_url']);
         }
         $pager = isset($result['pager']) ? (array) $result['pager'] : array();

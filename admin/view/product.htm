@@ -90,7 +90,7 @@
         <td class="m-none text-center js-quick-edit" data-field="sort" data-value="{$product.sort}">{$product.sort}</td>
         <td class="m-none text-center"><em class="link js-toggle status-pill" data-url="{url link='admin.tool.change_field' module='product' item_id=$product.id field='status'}" data-state="{if $product.status.value}on{else}off{/if}">{$product.status.format}</em></td>
         <td class="m-none text-center">{$product.created_at}</td>
-        <!-- {foreach from=$product.metadata_list item=meta} -->
+        <!-- {foreach from=$product.metadata_fields item=meta} -->
         <td class="text-center">{include file="inc/metadata_cell.tpl" field=$meta}</td>
         <!-- {/foreach} -->
         <td class="text-center"><a href="{url link='admin.product.edit' id=$product.id}">{$lang.edit}</a> | <a href="javascript:;" class="js-delete" data-url="{url link='admin.product.destroy' id=$product.id}">{$lang.del}</a></td>
@@ -216,7 +216,7 @@
       <div class="form-item">
        <div class="form-label">{$lang.product_gallery}</div>
        <div class="input-block">
-        {include file="inc/file_gallery.tpl" type="gallery" list_html=$product.img_list_html}
+        {include file="inc/file_upload.tpl" variant="gallery" target="gallery" module=$cur item_id=$item_id draft_token=$draft_token crop_ratio=$setting.theme.product_img_crop accept="image/*" max_count=20 list_html=$product.img_list_html}
        </div>
       </div>
       <!-- {if $features.attribute} -->
@@ -261,12 +261,6 @@
       <!-- {/if} -->
       {include file="inc/metadata_fields.tpl" metadata_form=$metadata_form}
       <div class="form-item">
-       <div class="form-label">{$lang.sort}</div>
-       <div class="input-block">
-        <input type="text" name="sort" value="{if $product.sort}{$product.sort}{else}50{/if}" size="5" class="input" />
-       </div>
-      </div>
-      <div class="form-item">
        <div class="form-label">{$lang.keywords}</div>
        <div class="input-block">
         <input type="text" name="keywords" value="{$product.keywords}" size="113" class="input" />
@@ -281,9 +275,25 @@
        </div>
       </div>
       <div class="form-item">
+       <div class="form-label">{$lang.sort}</div>
+       <div class="input-block">
+        <input type="text" name="sort" value="{if $product.sort}{$product.sort}{else}50{/if}" size="5" class="input" />
+       </div>
+      </div>
+      <div class="form-item">
+       <div class="form-label">{$lang.created_at}</div>
+       <div class="input-block">
+        <script type="text/javascript" src="js/laydate/laydate.js"></script>
+        <input type="text" id="created_at" name="created_at" value="{$product.created_at}" size="20" class="input" autocomplete="off" />
+        <script>
+        {literal}laydate.render({ elem: '#created_at', type: 'datetime', format: 'yyyy-MM-dd HH:mm' });{/literal}
+        </script>
+       </div>
+      </div>
+      <div class="form-item">
        <div class="form-label">{$lang.attach_download}</div>
        <div class="input-block">
-        {include file="inc/file_attachment.tpl" list_html=$product.attach_list_html}
+        {include file="inc/file_upload.tpl" variant="attachment" target="attachment" mode="multi" module=$cur item_id=$item_id draft_token=$draft_token list_html=$product.attach_list_html}
         <p class="cue">{$lang.attach_cue}</p>
        </div>
       </div>

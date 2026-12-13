@@ -152,7 +152,7 @@
        <form action="{url link='admin.aftersale.approve'}" method="post">
         <input type="hidden" name="token" value="{$token}" />
         <input type="hidden" name="id" value="{$aftersale.id}" />
-        {$lang.aftersale_approved_amount}（{$aftersale.currency_code}）：<input type="text" name="approved_amount" size="10" class="input" value="{$aftersale.approve_default}" />
+        {$lang.aftersale_approved_amount}（{$aftersale.currency_code}）：<!-- {if $aftersale.whole_order} -->{$aftersale.apply_amount_format}<input type="hidden" name="approved_amount" value="{$aftersale.approve_default}" /><!-- {else} --><input type="text" name="approved_amount" size="10" class="input" value="{$aftersale.approve_default}" /><!-- {/if} -->
         {$lang.aftersale_handle_record}：<input type="text" name="note" size="30" class="input" value="" />
         <input class="btn" type="submit" value="{$lang.aftersale_approve}" />
        </form>

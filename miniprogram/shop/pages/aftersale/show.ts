@@ -23,17 +23,8 @@ Page({
       fields: ['site', 'lang', 'data', 'param', 'features'],
     })
 
-    authStore.ensureLogin().then(function (ok) {
-      if (!ok) return
-      http
-        .get(route('aftersale.work.show', { id: options.id }))
-        .then(function (data) {
-          that.setData({ aftersale: data.aftersale })
-        })
-        .catch(function (err) {
-          douMsg(err.message || 'request_failed', '/pages/aftersale/work')
-        })
-    })
+    this.setData({ id: options.id, buyer: options.buyer === '1' })
+    this.loadDetail()
   },
 
   onUnload() {
@@ -43,25 +34,66 @@ Page({
     }
   },
 
-  checkboxChange(e: WechatMiniprogram.CustomEvent) {
-    this.setData({ item_list_data: e.detail.value })
-  },
-
-  aftersaleApply(e: WechatMiniprogram.CustomEvent) {
+  loadDetail() {
+    const that = this
     authStore.ensureLogin().then(function (ok) {
       if (!ok) return
-      http
-        .post(route('aftersale.work.handle'), {
-          id: e.detail.value.id,
-          aftersale_money: e.detail.value.aftersale_money,
-          handle_record: e.detail.value.handle_record,
-        })
-        .then(function () {
-          wx.navigateTo({ url: '/pages/aftersale/work' })
-        })
-        .catch(function (err) {
-          douMsg(err.message || 'request_failed')
-        })
+      const name = that.data.buyer ? 'aftersale.user.show' : 'aftersale.work.show'
+      return http.get(route(name, { id: that.data.id })).then(function (data) {
+        that.setData({ aftersale: data.aftersale })
+      })
+    }).catch(function (err) {
+      douMsg(err.message || 'request_failed')
+    })
+  },
+
+  noteInput(e: WechatMiniprogram.CustomEvent) {
+    this.setData({ note: e.detail.value })
+  },
+
+  approve(e: WechatMiniprogram.CustomEvent) {
+    this.submitAction('aftersale.work.handle', {
+      action: 'approve',
+      aftersale_money: e.detail.value.aftersale_money,
+      handle_record: this.data.note || '',
+    })
+  },
+
+  merchantAction(e: WechatMiniprogram.TouchEvent) {
+    this.submitAction('aftersale.work.handle', {
+      action: e.currentTarget.dataset.action,
+      refund_sn: e.currentTarget.dataset.refundSn,
+      handle_record: this.data.note || '',
+    })
+  },
+
+  returnShip(e: WechatMiniprogram.CustomEvent) {
+    this.submitAction('aftersale.user.return_ship', e.detail.value)
+  },
+
+  cancelApply() {
+    const that = this
+    wx.showModal({
+      content: this.data.lang.aftersale_cancel_confirm,
+      success(result) {
+        if (result.confirm) that.submitAction('aftersale.user.cancel', {})
+      },
+    })
+  },
+
+  submitAction(name: string, payload: Record<string, any>) {
+    if (this.data.submitting) return
+    const that = this
+    this.setData({ submitting: true })
+    authStore.ensureLogin().then(function (ok) {
+      if (!ok) return
+      return http.post(route(name), { ...payload, id: that.data.id }).then(function () {
+        that.loadDetail()
+      })
+    }).catch(function (err) {
+      douMsg(err.message || 'request_failed')
+    }).finally(function () {
+      that.setData({ submitting: false })
     })
   },
 

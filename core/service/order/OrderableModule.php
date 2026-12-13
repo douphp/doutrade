@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Core\Service\Order;
@@ -130,7 +131,7 @@ class OrderableModule
      * 缺字段时按不可售处理（fail-closed），避免调用方漏 select 导致绕过。
      *
      * @param string $module 数据库表名
-     * @param array $item 商品行（至少含 id/status）
+     * @param array $item 商品行（至少含 id/status，AI 套餐另需 price）
      * @return bool
      */
     public static function isPublished($module, array $item)
@@ -138,6 +139,9 @@ class OrderableModule
         $module = trim((string) $module);
         if (!in_array($module, self::$published, true)) {
             return true;
+        }
+        if ($module === 'aigc_package' && (!isset($item['price']) || (float) $item['price'] <= 0)) {
+            return false;
         }
 
         return isset($item['status']) && (string) $item['status'] === '1';

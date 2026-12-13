@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Admin\Controller\Product;
@@ -22,6 +23,7 @@ use Dou\Admin\Request\Product\ProductActionFormRequest;
 use Dou\Admin\Request\Product\ProductFormRequest;
 use Dou\Admin\Service\Metadata\MetadataFormBuilder;
 use Dou\Admin\Service\Product\ProductService;
+use Dou\Core\Facade\Session;
 use Dou\Core\Foundation\Configuration\Config;
 use Dou\Core\Foundation\Exception\DomainException;
 use Dou\Core\Foundation\Extension\Module;
@@ -113,9 +115,15 @@ class ProductController extends BaseController
     {
         $adminId = (int) auth('admin')->id();
         attachment()->cleanupUserDrafts('admin', $adminId, 'product');
-        $draftToken = attachment()->newDraftToken('admin', $adminId);
+        // 复用未提交的草稿 token：刷新创建页后仍能看到并提交已上传的图片
+        $draftSessionKey = 'product_draft_token_' . $adminId;
+        $draftToken = (string) Session::get($draftSessionKey, '');
+        if ($draftToken === '') {
+            $draftToken = attachment()->newDraftToken('admin', $adminId);
+            Session::set($draftSessionKey, $draftToken);
+        }
 
-        $product = $this->productService->buildProductDefaultData(0);
+        $product = $this->productService->buildProductDefaultData(0, $draftToken, $adminId);
 
         $userLevelOption = Module::make('user.user_level_option_builder');
 
@@ -159,6 +167,7 @@ class ProductController extends BaseController
         $draftToken = (string) $request->post('draft_token', '');
         $adminId = (int) auth('admin')->id();
         $newId = $this->productService->insert($formRequest->validated(), $draftToken, $adminId);
+        Session::del('product_draft_token_' . $adminId);
         return redirect(route('admin.product.edit', array('id' => $newId)))
             ->with('success', lang('product_add_succes'), route('admin.product'), lang('back_to_list'));
     }

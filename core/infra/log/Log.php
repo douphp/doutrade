@@ -3,19 +3,21 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Core\Infra\Log;
 
 use Dou\Core\Facade\Session;
 use Dou\Core\Support\Num;
+use Dou\Core\Web\Http\ApiResponse;
 
 if (!defined('IN_DOUCO')) {
     die('Hacking attempt');
@@ -129,13 +131,6 @@ class Log
     protected static $enabledChannels = array();
 
     /**
-     * 请求级 request_id（单次请求内复用）
-     *
-     * @var string
-     */
-    protected static $requestId = '';
-
-    /**
      * 同类日志采样率（0~1，1 表示不过滤）
      *
      * @var float
@@ -158,12 +153,25 @@ class Log
 
     /**
      * 初始化日志路径
+     *
+     * STORAGE_PATH 由 core/bootstrap.php 定义；install / upgrade 等自举入口未必经过
+     * bootstrap，未定义时按 ROOT_PATH . 'storage/' 回退，二者皆不可得时置空表示不落盘。
      */
     protected static function initPath()
     {
-        if (static::$logPath === null) {
-            static::$logPath = STORAGE_PATH . 'log/';
+        if (static::$logPath !== null) {
+            return;
         }
+
+        if (defined('STORAGE_PATH')) {
+            $base = STORAGE_PATH;
+        } elseif (defined('ROOT_PATH')) {
+            $base = ROOT_PATH . 'storage/';
+        } else {
+            $base = '';
+        }
+
+        static::$logPath = $base === '' ? '' : rtrim($base, '/\\') . '/log/';
     }
 
     /**
@@ -288,6 +296,54 @@ class Log
      */
     public static function write($level, $message, array $context = [])
     {
+        static::writeRecord($level, $message, $context);
+    }
+
+    /**
+     * 写入订单链路事件，仅接收可安全落盘的结构化字段。
+     *
+     * @param string $event 事件名称
+     * @param array $context 订单、支付、售后或任务上下文
+     * @param string $level 日志级别
+     * @return void
+     */
+    public static function orderEvent($event, array $context = array(), $level = self::INFO)
+    {
+        if (!is_string($event) || !preg_match('/^[a-z][a-z0-9_]{1,63}$/D', $event)) {
+            return;
+        }
+
+        $fields = array('order_id', 'order_sn', 'payment_sn', 'refund_sn', 'aftersale_id', 'aftersale_sn',
+            'operator_type', 'operator_id', 'source', 'channel', 'client', 'gateway', 'status', 'from_status',
+            'to_status', 'reason_code', 'reason', 'result', 'currency', 'amount', 'run_id', 'duration_ms', 'scanned',
+            'succeeded', 'closed', 'cancelled', 'skipped', 'failed', 'pending', 'aftersales', 'finalized',
+            'retryable', 'count', 'error_code', 'payment_id', 'module', 'stage', 'processed', 'expired', 'checkout_key');
+        $safe = array('channel' => 'order', 'event' => $event);
+        foreach ($fields as $field) {
+            if ($field === 'channel' || !isset($context[$field])) {
+                continue;
+            }
+            $value = $context[$field];
+            if (is_int($value) || is_float($value) || is_bool($value)
+                || (is_string($value) && preg_match('/^[a-zA-Z0-9_.:-]{1,80}$/D', $value))) {
+                $safe[$field] = $value;
+            }
+        }
+
+        static::writeRecord($level, $event, $safe, true);
+    }
+
+    /**
+     * 按运行配置写入一条日志。
+     *
+     * @param string $level 日志级别
+     * @param string $message 日志消息
+     * @param array $context 日志上下文
+     * @param bool $orderEvent 是否为订单事件
+     * @return void
+     */
+    private static function writeRecord($level, $message, array $context, $orderEvent = false)
+    {
         $level = strtolower((string) $level);
 
         if (!static::$enabled) {
@@ -298,7 +354,8 @@ class Log
             return;
         }
 
-        if (static::$levelWeights[$level] < static::$levelWeights[static::$minLevel]) {
+        if (static::$levelWeights[$level] < static::$levelWeights[static::$minLevel]
+            && !($orderEvent && $level === self::INFO)) {
             return;
         }
 
@@ -318,6 +375,9 @@ class Log
         if (static::$autoContextEnabled) {
             $context = static::appendAutoContext($context);
         }
+        if ($orderEvent) {
+            unset($context['request_uri'], $context['ip']);
+        }
 
         $context = static::normalizeContextForOutput($context);
 
@@ -330,15 +390,19 @@ class Log
         }
 
         static::initPath();
+        if (static::$logPath === '') {
+            return;
+        }
 
+        // 日志是旁路能力：目录不可写时静默放弃本次落盘，不能因为写日志把主流程一起打断。
         if (!is_dir(static::$logPath)) {
-            mkdir(static::$logPath, 0777, true);
+            @mkdir(static::$logPath, 0777, true);
         }
 
         $message = static::formatMessage($level, $message, $context);
         $file = static::$logPath . 'log_' . date('Y-m-d') . '.log';
 
-        file_put_contents($file, $message . PHP_EOL, FILE_APPEND | LOCK_EX);
+        @file_put_contents($file, $message . PHP_EOL, FILE_APPEND | LOCK_EX);
     }
 
     /**
@@ -413,13 +477,13 @@ class Log
     {
         $out = array();
         foreach ($context as $key => $value) {
-            if (is_array($value)) {
-                $out[$key] = static::redactSensitive($value);
+            if (static::isSensitiveKey((string) $key)) {
+                $out[$key] = $value === null || $value === '' ? $value : self::REDACTED;
                 continue;
             }
 
-            if (static::isSensitiveKey((string) $key)) {
-                $out[$key] = is_scalar($value) && (string) $value !== '' ? self::REDACTED : $value;
+            if (is_array($value)) {
+                $out[$key] = static::redactSensitive($value);
                 continue;
             }
 
@@ -490,7 +554,11 @@ class Log
                 continue;
             }
             $name = substr($pair, 0, $eq);
-            if (static::isSensitiveKey(urldecode($name))) {
+            $decodedName = urldecode($name);
+            $isResetCode = strtolower($decodedName) === 'code'
+                && preg_match('~(?:^|[=/])login/password_reset(?:_post)?(?:[/&?]|$)~i', urldecode($url));
+            if ($isResetCode || static::isSensitiveKey($decodedName) || (strtolower($decodedName) === 'key'
+                && preg_match('~(?:^|[=/])vip/cron(?:[/&?]|$)~i', urldecode($url)))) {
                 $pairs[$i] = $name . '=' . self::REDACTED;
             }
         }
@@ -577,12 +645,7 @@ class Log
      */
     protected static function getRequestId()
     {
-        if (static::$requestId !== '') {
-            return static::$requestId;
-        }
-
-        static::$requestId = substr(md5(uniqid('', true) . mt_rand()), 0, 16);
-        return static::$requestId;
+        return ApiResponse::requestId();
     }
 
     /**
@@ -637,13 +700,32 @@ class Log
     }
 
     /**
+     * 安全读取会话值
+     *
+     * 容器未绑定 Session 时（install / upgrade 早期）facade 会抛异常；日志是旁路能力，
+     * 探测失败只回退默认值，不能把可容忍的写日志放大成 fatal。
+     *
+     * @param string $key
+     * @param mixed $default
+     * @return mixed
+     */
+    protected static function sessionValue($key, $default = 0)
+    {
+        try {
+            return Session::get($key, $default);
+        } catch (\Exception $e) {
+            return $default;
+        }
+    }
+
+    /**
      * 探测当前会员 ID
      *
      * @return int
      */
     protected static function detectUserId()
     {
-        return (int) Session::get('user_id', 0);
+        return (int) static::sessionValue('user_id', 0);
     }
 
     /**
@@ -653,7 +735,7 @@ class Log
      */
     protected static function detectAdminId()
     {
-        return (int) Session::get('admin_id', 0);
+        return (int) static::sessionValue('admin_id', 0);
     }
 
     /**
@@ -663,7 +745,7 @@ class Log
      */
     protected static function detectWorkId()
     {
-        return (int) Session::get('work_id', 0);
+        return (int) static::sessionValue('work_id', 0);
     }
 
     /**
@@ -792,19 +874,29 @@ class Log
     public static function clean($keepDays = 30)
     {
         static::initPath();
+        if (static::$logPath === '') {
+            return;
+        }
         static::cleanDailyLogFilesInDir(static::$logPath, $keepDays);
     }
 
     /**
-     * 清理 storage/log/front、admin、api 三端目录下的按日日志（不处理根目录）
+     * 清理 storage/log 下各端目录的按日日志（不处理根目录）
+     *
+     * front / admin / api 为站点运行端；install / upgrade / doubak 为独立自举入口，
+     * _update 为云升级通道；各自经 {@see setPath()} 落到同名子目录，此处一并纳入保留策略。
      *
      * @param int $keepDays 保留最近 N 天的日志，0 表示全部删除
      * @return void
      */
     public static function cleanRuntimeDirs($keepDays)
     {
+        if (!defined('STORAGE_PATH')) {
+            return;
+        }
+
         $base = STORAGE_PATH . 'log/';
-        foreach (array('front', 'admin', 'api') as $shell) {
+        foreach (array('front', 'admin', 'api', 'install', 'upgrade', 'doubak', '_update') as $shell) {
             static::cleanDailyLogFilesInDir($base . $shell . '/', $keepDays);
         }
     }

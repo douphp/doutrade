@@ -3,17 +3,19 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Core\Service\User;
 
+use Dou\Core\Domain\User\UserStatus;
 use Dou\Core\Facade\DB;
 use Dou\Core\Service\BaseService;
 
@@ -22,13 +24,9 @@ if (!defined('IN_DOUCO')) {
 }
 
 /**
- * 会员密码维护服务（用户中心修改密码）。
+ * 会员修改和重置密码服务。
  *
- * 让 front / api UserController 共用；仅承担「校验原密码 → 更新新密码哈希」的领域动作，
- * 不触碰 auth / session 状态，因此放在 core 不违反「auth 只属于 shell 层」原则。
- *
- * 历史 md5 散列：若密码字段为 32 位十六进制 md5，按 md5 校验通过后即时升级为 bcrypt；
- * 新写入统一为 bcrypt。
+ * 用户中心继续兼容旧 MD5 密码，新密码统一写入 bcrypt。
  */
 class UserPasswordService extends BaseService
 {
@@ -89,16 +87,84 @@ class UserPasswordService extends BaseService
             return array('ok' => false, 'user' => null, 'errors' => $errors);
         }
 
-        DB::table('user')->where('id', $userId)->data(array(
-            'password' => password_hash($newPassword, PASSWORD_BCRYPT),
-        ))->update();
-
-        // 改密后吊销该会员全部会话凭证：Web remember-me + API token（均不随密码派生）
-        (new UserAuthService())->revokeAllSessions((int) $userId);
-
-        $user = DB::table('user')->where('id', $userId)->find();
-        audit()->writeUserLog($userId, UserLogAction::PASSWORD_CHANGE, 1);
+        $user = $this->writePassword($userId, $newPassword, $oldStored);
+        if (!$user) {
+            return array('ok' => false, 'user' => null, 'errors' => array('old_password' => lang('user_old_password_cue')));
+        }
 
         return array('ok' => true, 'user' => $user, 'errors' => array());
+    }
+
+
+    /**
+     * 生成与密码和当前联系方式绑定的授权版本。
+     *
+     * @param array $user 会员数据
+     * @param string $field 联系方式字段
+     * @return string 授权版本
+     */
+    public static function credentialVersion(array $user, $field)
+    {
+        return hash_hmac('sha256', $user['id'] . '|' . $user['password'] . '|' . $field . '|' . $user[$field], DOU_SHELL);
+    }
+
+    /**
+     * 在事务内验证原密码或重置授权，并更新密码与会话凭据。
+     *
+     * @param int $userId 会员 ID
+     * @param string $password 新密码
+     * @param string $oldHash 已核验的原密码哈希
+     * @param array $grant 重置授权
+     * @return array|null 更新后的会员数据
+     */
+    public function writePassword($userId, $password, $oldHash, array $grant = array())
+    {
+        $hash = password_hash($password, PASSWORD_BCRYPT);
+        if (!is_string($hash) || $hash === '') {
+            throw new \RuntimeException('Password hashing failed');
+        }
+
+        $user = DB::transaction(function () use ($userId, $hash, $oldHash, $grant) {
+            $user = DB::table('user')->where('id', $userId)->lock()->find();
+            if (!is_array($user)) {
+                return null;
+            }
+            if ($grant) {
+                $field = $grant['field'];
+                if (UserStatus::normalize($user['status']) !== UserStatus::ACTIVE
+                    || $grant['expires_at'] <= time() || (string) $user[$field] !== $grant['account']
+                    || !hash_equals(self::credentialVersion($user, $field), $grant['version'])) {
+                    return null;
+                }
+                if (isset($grant['token_hash']) && (!hash_equals((string) $user['reset_token'], $grant['token_hash'])
+                    || strtotime((string) $user['reset_token_expires_at']) <= time())) {
+                    return null;
+                }
+            } elseif (!hash_equals((string) $user['password'], $oldHash)) {
+                return null;
+            }
+
+            $data = array(
+                'password' => $hash,
+                'reset_token' => '',
+                'reset_token_expires_at' => null,
+                'token' => '',
+                'token_expires_at' => null,
+                'login_fail_count' => 0,
+                'login_locked_at' => null,
+            );
+            if (!DB::table('user')->where('id', $userId)->data($data)->update()
+                || (new ApiTokenService())->revokeAllForUser($userId) === false) {
+                throw new \RuntimeException('Password persistence failed');
+            }
+
+            return array_replace($user, $data);
+        });
+
+        if ($user) {
+            audit()->writeUserLog($userId, UserLogAction::PASSWORD_CHANGE, 1);
+        }
+
+        return $user;
     }
 }

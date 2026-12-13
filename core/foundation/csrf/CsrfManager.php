@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Core\Foundation\Csrf;
@@ -48,7 +49,10 @@ class CsrfManager
     public function generate($id)
     {
         $value = Str::randomHex(16);
-        Session::set('token', $value, $id);
+        $stored = Session::get('token', null, $id);
+        $tokens = $stored === null ? array() : (array) $stored;
+        $tokens[] = $value;
+        Session::set('token', $this->isOneTime($id) ? array_slice($tokens, -8) : $value, $id);
 
         return $value;
     }
@@ -61,7 +65,8 @@ class CsrfManager
      */
     public function token($id = 'static_admin')
     {
-        return Session::get('token', null, $id);
+        $stored = Session::get('token', null, $id);
+        return is_array($stored) ? end($stored) : $stored;
     }
 
     /**
@@ -101,11 +106,19 @@ class CsrfManager
     public function verify($token, $id = 'static_admin')
     {
         $id = $id ? $id : 'static_admin';
-        if (Session::has('token', $id) && hash_equals((string) Session::get('token', null, $id), (string) $token)) {
-            if ($this->isOneTime($id)) {
-                Session::del('token', $id);
+        $tokens = (array) Session::get('token', null, $id);
+        foreach ($tokens as $key => $value) {
+            if (hash_equals((string) $value, (string) $token)) {
+                if ($this->isOneTime($id)) {
+                    unset($tokens[$key]);
+                    if ($tokens) {
+                        Session::set('token', $tokens, $id);
+                    } else {
+                        Session::del('token', $id);
+                    }
+                }
+                return true;
             }
-            return true;
         }
 
         return false;
@@ -129,8 +142,12 @@ class CsrfManager
     public function check($token, $id = 'static_admin')
     {
         $id = $id ? $id : 'static_admin';
-        return Session::has('token', $id)
-            && hash_equals((string) Session::get('token', null, $id), (string) $token);
+        foreach ((array) Session::get('token', null, $id) as $value) {
+            if (hash_equals((string) $value, (string) $token)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

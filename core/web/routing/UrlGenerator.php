@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Core\Web\Routing;
@@ -88,9 +89,8 @@ class UrlGenerator
         if (!(defined('IS_MINIPROGRAM') && IS_MINIPROGRAM)) {
             $entry = RouteManifest::getEntryByName((string) $route);
             if ($entry !== null && $entry->route_type === 'declared') {
-                // admin / api 端：URL 形态固定为 `index.php?route=<填充 pattern>`（相对各端入口脚本，
-                // 不经 ROOT_URL / 伪静态链），pattern 未消费的具名参数落 query；与前台 pseudo-static
-                // 生成路径分离，保持 UrlBuilder 的前台契约不变。
+                // admin / api 端按各自的入口基址和伪静态开关生成 URL，关闭伪静态时使用 `index.php?route=<填充 pattern>`。
+                // pattern 未消费的具名参数追加到 query。
                 $end = $entry->endNamespace();
                 if ($end === 'Admin' || $end === 'Api') {
                     return $this->buildBackendUrl($entry, $params, $options);
@@ -161,7 +161,7 @@ class UrlGenerator
      *
      * @param RouteEntry $entry 命中的 admin / api declared 条目
      * @param array $params 具名参数
-     * @param array $options page / query
+     * @param array $options page / query / backend_base（已校验的后台基址）
      * @return string
      */
     private function buildBackendUrl(RouteEntry $entry, array $params, array $options)
@@ -183,7 +183,7 @@ class UrlGenerator
             $base = defined('API_URL') ? API_URL : '';
         } else {
             $rewrite = (bool) Config::get('system.admin_rewrite', false);
-            $base = defined('ADMIN_URL') ? ADMIN_URL : '';
+            $base = isset($options['backend_base']) ? $options['backend_base'] : (defined('ADMIN_URL') ? ADMIN_URL : '');
         }
 
         $path = PrettyUrlCompiler::fill((string) $entry->pattern, $values);
@@ -323,6 +323,14 @@ class UrlGenerator
         }
 
         if ($n === 2 && $last === 'category') {
+            if (!empty($params['year'])) {
+                return array(
+                    'kind' => 'archive',
+                    'module' => $module,
+                    'year' => (int) $params['year'],
+                    'month' => isset($params['month']) ? (int) $params['month'] : 0,
+                );
+            }
             return array(
                 'kind' => 'category',
                 'module' => $module,
@@ -375,6 +383,9 @@ class UrlGenerator
         }
         if ($kind === 'category' && isset($intent['category_id']) && $intent['category_id'] !== '') {
             $keys[] = 'category_id';
+        }
+        if ($kind === 'archive') {
+            return array('year', 'month');
         }
         if ($kind === 'class' && isset($intent['class']) && $intent['class'] !== '') {
             $keys[] = 'class';

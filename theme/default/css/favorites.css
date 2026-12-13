@@ -48,3 +48,16 @@
  background-color: #F5F5F5;
  padding: 4px 20px;
 }
+.favorites-list .item.offline .img img {
+ opacity: 0.45;
+}
+.favorites-list .item .offline-tag {
+ margin-right: 6px;
+ padding: 1px 6px;
+ background-color: #EEE;
+ color: #999;
+ font-size: 12px;
+}
+.favorites-list .item.offline .action .del {
+ margin-left: auto;
+}

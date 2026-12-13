@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Front\Controller\User;
@@ -20,7 +21,6 @@ use Dou\Core\Foundation\Configuration\Config;
 use Dou\Core\Foundation\Exception\DomainException;
 use Dou\Core\Infra\Security\Captcha;
 use Dou\Core\Service\User\UserAuthService;
-use Dou\Core\Support\Arr;
 use Dou\Core\Support\Check;
 use Dou\Core\Web\Http\Request;
 use Dou\Core\Web\Http\Response;
@@ -28,6 +28,7 @@ use Dou\Front\Controller\BaseController;
 use Dou\Front\Service\Nav\NavigationBuilder;
 use Dou\Front\Service\Seo\BreadcrumbBuilder;
 use Dou\Front\Service\Seo\SeoResolver;
+use Dou\Front\Service\User\PasswordResetService;
 
 if (!defined('IN_DOUCO')) {
     die('Hacking attempt');
@@ -85,24 +86,26 @@ class VerificationController extends BaseController
      */
     public function verification(Request $request)
     {
-        $type = $request->rec('type', 'sms');
+        $type = $request->rec('type', 'sms') === 'sms' ? 'sms' : 'email';
+        $purpose = (string) Session::get('verification_purpose');
         $authUser = auth('front')->user();
-        $checkAccount = (!empty($authUser['account']))
-            ? $authUser['account']
-            : (string) Session::get('action_account');
-
-        $verificationNextUrl = Session::get('verification_next_url');
-        if (!$verificationNextUrl || !$checkAccount) {
-            return redirect(ROOT_URL);
-        } else {
-            $userInfo = Check::email($checkAccount)
-                ? DB::table('user')->where('email', $checkAccount)->find()
-                : DB::table('user')->where('mobile', $checkAccount)->find();
-            $field = $type === 'sms' ? 'mobile' : 'email';
-            if (is_array($userInfo) && isset($userInfo[$field])) {
-                Session::set('check_account', $userInfo[$field]);
+        $next = Session::get('verification_next_url');
+        if ($purpose === 'password_reset' && $next) {
+            $account = (string) Session::get('action_account');
+            if ($account === '') {
+                return redirect(route('user.password_reset'));
             }
-            Session::del('verid');
+            $type = Check::email($account) ? 'email' : 'sms';
+            $checkAccount = $type === 'email' ? substr($account, 0, 1) . '***' . substr($account, strpos($account, '@'))
+                : substr($account, 0, 3) . '****' . substr($account, -4);
+            $userInfo = array($type === 'email' ? 'email' : 'mobile' => $checkAccount);
+        } elseif ($purpose === 'account_change' && $next && !empty($authUser['account'])) {
+            $checkAccount = $authUser['account'];
+            $userInfo = DB::table('user')->where('id', (int) auth('front')->id())->find();
+            $field = $type === 'sms' ? 'mobile' : 'email';
+            Session::set('check_account', isset($userInfo[$field]) ? $userInfo[$field] : '');
+        } else {
+            return redirect(ROOT_URL);
         }
 
         $ver = array(
@@ -128,7 +131,8 @@ class VerificationController extends BaseController
             'breadcrumb' => $this->breadcrumb->schema($urHere),
 
             // 数据
-            'captcha_token' => $this->captcha->tokenSet(),
+            'captcha_token' => $this->captcha->tokenSet($purpose),
+            'verification_purpose' => $purpose,
             'ver' => $ver,
             'verification_check_cue' => preg_replace('/d%/Ums', $checkAccount, lang('verification_check_cue')),
             'user_info' => isset($userInfo) ? $userInfo : null,
@@ -143,61 +147,34 @@ class VerificationController extends BaseController
      */
     public function verificationPost(Request $request)
     {
-        $type = $request->rec('type', 'sms');
-        $checkAccount = (string) Session::get('check_account');
-        $verificationData = Session::arr('verification');
-        $verificationNextUrl = Session::get('verification_next_url');
-
-        if (!$verificationNextUrl || !$checkAccount) {
+        $purpose = (string) Session::get('verification_purpose');
+        $next = Session::get('verification_next_url');
+        if (!$next || !in_array($purpose, array('password_reset', 'account_change'), true)) {
             return redirect(ROOT_URL);
         }
-
-        if (
-            !hash_equals(md5($request->post('verification', '') . DOU_SHELL), (string) Arr::get($verificationData, 'code', ''))
-            || $checkAccount != Arr::get($verificationData, 'account', '')
-        ) {
-            $this->recordVerificationFailure('verify_verification_attempts', 'verification');
-            throw new DomainException(
-                lang('verification_wrong'),
-                route('user.verify.verification', [], ['query' => ['type' => $type]])
-            );
-        } elseif (!$this->captcha->ontime()) {
-            throw new DomainException(
-                lang('verification_outtime'),
-                route('user.verify.verification', [], ['query' => ['type' => $type]])
-            );
+        $account = (string) Session::get($purpose === 'password_reset' ? 'action_account' : 'check_account');
+        $type = Check::email($account) ? 'email' : 'sms';
+        $error = $this->captcha->consumeCode($purpose, $type, $account, (string) $request->post('verification', ''));
+        if ($error !== '') {
+            throw new DomainException(lang($error), route('user.verify.verification', array(), array('query' => array('type' => $type))));
         }
-
-        // 找回密码 / 换绑账号都必须先完成一次真实验证码核验，写入一次性标记后才可继续
-        $purpose = (string) Session::get('verification_purpose');
         if ($purpose === 'password_reset') {
-            $field = Check::email($checkAccount) ? 'email' : 'mobile';
-            $userId = (int) DB::table('user')->where($field, $checkAccount)->value('id');
-            if ($userId <= 0) {
+            $grant = (new PasswordResetService())->authorizeCode($account, (string) Session::get('password_reset_version'));
+            if ($grant === null) {
                 throw new DomainException(lang('verification_wrong'), route('user.password_reset'));
             }
-            Session::set('password_reset_verified', array(
-                'user_id' => $userId,
-                'account' => $checkAccount,
-                'at' => time(),
-                'source' => 'code',
-            ));
-            Session::set('check_account', $checkAccount);
+            Session::set('password_reset_verified', $grant);
+            Session::del('password_reset_version');
         } else {
-            Session::del('password_reset_verified');
-            $authUserId = (int) auth('front')->id();
-            if ($purpose === 'account_change' && $authUserId > 0) {
-                Session::set('account_change_verified', array(
-                    'user_id' => $authUserId,
-                    'account' => $checkAccount,
-                    'at' => time(),
-                ));
+            $userId = (int) auth('front')->id();
+            if ($userId <= 0) {
+                return redirect(route('user.login'));
             }
+            Session::set('account_change_verified', array('user_id' => $userId, 'account' => $account, 'at' => time()));
         }
         Session::del('verification_purpose');
-        Session::del('verify_verification_attempts');
 
-        return redirect($verificationNextUrl);
+        return redirect($next);
     }
 
     /**
@@ -210,17 +187,10 @@ class VerificationController extends BaseController
         Session::set('verification_next_url', route('user.verify.mobile'));
         Session::set('verification_purpose', 'account_change');
         Session::del('password_reset_verified');
-        Session::del('ver_mobile_attempts');
         $checkAccount = (string) Session::get('check_account');
-        $verificationData = Session::arr('verification');
         $accountChangeFlag = Session::arr('account_change_verified');
-        if (!$this->isValidAccountChangeFlag($accountChangeFlag, (int) auth('front')->id(), $checkAccount)
-            || $checkAccount != Arr::get($verificationData, 'account', '')
-            || !$this->captcha->ontime()
-        ) {
+        if (!$this->isValidAccountChangeFlag($accountChangeFlag, (int) auth('front')->id(), $checkAccount)) {
             return redirect(route('user.verify.verification'));
-        } else {
-            Session::set('verid', 'ver_mobile');
         }
 
         $urHere = $this->breadcrumb->build('user', 'user_modify_mobile');
@@ -236,7 +206,7 @@ class VerificationController extends BaseController
             'breadcrumb' => $this->breadcrumb->schema($urHere),
 
             // 数据
-            'captcha_token' => $this->captcha->tokenSet(),
+            'captcha_token' => $this->captcha->tokenSet('change_mobile'),
         ]);
     }
 
@@ -250,29 +220,19 @@ class VerificationController extends BaseController
     {
         Session::set('verification_next_url', route('user.verify.mobile'));
         $checkAccount = (string) Session::get('check_account');
-        $verificationData = Session::arr('verification');
         $accountChangeFlag = Session::arr('account_change_verified');
-        if (!$this->isValidAccountChangeFlag($accountChangeFlag, (int) auth('front')->id(), $checkAccount)
-            || $checkAccount != Arr::get($verificationData, 'account', '')
-        ) {
+        if (!$this->isValidAccountChangeFlag($accountChangeFlag, (int) auth('front')->id(), $checkAccount)) {
+            Session::set('verification_purpose', 'account_change');
             return redirect(route('user.verify.verification'));
-        } elseif (!$this->captcha->ontime()) {
-            throw new DomainException(lang('verification_outtime'), route('user.verify.verification'));
         }
 
         $request->validate(
             array('mobile' => 'required|phone')
         );
 
-        $verificationMobileData = Session::arr('ver_mobile');
-        if (
-            !hash_equals(md5($request->post('verification', '') . DOU_SHELL), (string) Arr::get($verificationMobileData, 'code', ''))
-            || $request->post('mobile') != Arr::get($verificationMobileData, 'account', '')
-        ) {
-            $this->recordVerificationFailure('ver_mobile_attempts', 'ver_mobile');
-            throw new DomainException(lang('verification_wrong'));
-        } elseif (!$this->captcha->ontime('front', 'ver_mobile')) {
-            throw new DomainException(lang('verification_outtime'));
+        $error = $this->captcha->consumeCode('change_mobile', 'sms', (string) $request->post('mobile'), (string) $request->post('verification', ''));
+        if ($error !== '') {
+            throw new DomainException(lang($error));
         } else {
             $userId = (int) auth('front')->id();
             $newMobile = (string) $request->post('mobile');
@@ -281,8 +241,7 @@ class VerificationController extends BaseController
                 throw new DomainException(lang('user_mobile_exist'), route('user.verify.mobile'));
             }
 
-            Session::del('ver_mobile_attempts');
-            $updated = DB::table('user')->where('id', $userId)->data(array('mobile' => $newMobile))->update();
+            $updated = DB::table('user')->where('id', $userId)->data(array('mobile' => $newMobile, 'reset_token' => '', 'reset_token_expires_at' => null))->update();
             if ($updated === false) {
                 throw new DomainException(lang('operation_failed', '操作失败，请重试'));
             }
@@ -304,17 +263,10 @@ class VerificationController extends BaseController
         Session::set('verification_next_url', route('user.verify.email'));
         Session::set('verification_purpose', 'account_change');
         Session::del('password_reset_verified');
-        Session::del('ver_email_attempts');
         $checkAccount = (string) Session::get('check_account');
-        $verificationData = Session::arr('verification');
         $accountChangeFlag = Session::arr('account_change_verified');
-        if (!$this->isValidAccountChangeFlag($accountChangeFlag, (int) auth('front')->id(), $checkAccount)
-            || $checkAccount != Arr::get($verificationData, 'account', '')
-            || !$this->captcha->ontime()
-        ) {
+        if (!$this->isValidAccountChangeFlag($accountChangeFlag, (int) auth('front')->id(), $checkAccount)) {
             return redirect(route('user.verify.verification'));
-        } else {
-            Session::set('verid', 'ver_email');
         }
 
         $urHere = $this->breadcrumb->build('user', 'user_modify_email');
@@ -330,7 +282,7 @@ class VerificationController extends BaseController
             'breadcrumb' => $this->breadcrumb->schema($urHere),
 
             // 数据
-            'captcha_token' => $this->captcha->tokenSet(),
+            'captcha_token' => $this->captcha->tokenSet('change_email'),
         ]);
     }
 
@@ -344,29 +296,19 @@ class VerificationController extends BaseController
     {
         Session::set('verification_next_url', route('user.verify.email'));
         $checkAccount = (string) Session::get('check_account');
-        $verificationData = Session::arr('verification');
         $accountChangeFlag = Session::arr('account_change_verified');
-        if (!$this->isValidAccountChangeFlag($accountChangeFlag, (int) auth('front')->id(), $checkAccount)
-            || $checkAccount != Arr::get($verificationData, 'account', '')
-        ) {
+        if (!$this->isValidAccountChangeFlag($accountChangeFlag, (int) auth('front')->id(), $checkAccount)) {
+            Session::set('verification_purpose', 'account_change');
             return redirect(route('user.verify.verification'));
-        } elseif (!$this->captcha->ontime()) {
-            throw new DomainException(lang('verification_outtime'), route('user.verify.verification'));
         }
 
         $request->validate(
             array('email' => 'required|email')
         );
 
-        $verificationEmailData = Session::arr('ver_email');
-        if (
-            !hash_equals(md5($request->post('verification', '') . DOU_SHELL), (string) Arr::get($verificationEmailData, 'code', ''))
-            || $request->post('email') != Arr::get($verificationEmailData, 'account', '')
-        ) {
-            $this->recordVerificationFailure('ver_email_attempts', 'ver_email');
-            throw new DomainException(lang('verification_wrong'));
-        } elseif (!$this->captcha->ontime('front', 'ver_email')) {
-            throw new DomainException(lang('verification_outtime'));
+        $error = $this->captcha->consumeCode('change_email', 'email', (string) $request->post('email'), (string) $request->post('verification', ''));
+        if ($error !== '') {
+            throw new DomainException(lang($error));
         } else {
             $userId = (int) auth('front')->id();
             $newEmail = (string) $request->post('email');
@@ -375,8 +317,7 @@ class VerificationController extends BaseController
                 throw new DomainException(lang('user_email_exist'), route('user.verify.email'));
             }
 
-            Session::del('ver_email_attempts');
-            $updated = DB::table('user')->where('id', $userId)->data(array('email' => $newEmail))->update();
+            $updated = DB::table('user')->where('id', $userId)->data(array('email' => $newEmail, 'reset_token' => '', 'reset_token_expires_at' => null))->update();
             if ($updated === false) {
                 throw new DomainException(lang('operation_failed', '操作失败，请重试'));
             }
@@ -411,23 +352,6 @@ class VerificationController extends BaseController
             && $flagAccount === (string) $account
             && $at > 0
             && (time() - $at) <= 600;
-    }
-
-    /**
-     * 记录验证码失败次数；达到 5 次清空对应验证码会话，强制重新发码。
-     *
-     * @param string $attemptKey 计数 session key
-     * @param string $clearKey 验证码 session key
-     * @return void
-     */
-    private function recordVerificationFailure($attemptKey, $clearKey)
-    {
-        $attempts = (int) Session::get($attemptKey, 0) + 1;
-        Session::set($attemptKey, $attempts);
-        if ($attempts >= 5) {
-            Session::del($clearKey);
-            Session::del($attemptKey);
-        }
     }
 
     /**

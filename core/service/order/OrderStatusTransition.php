@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Core\Service\Order;
@@ -75,9 +76,11 @@ class OrderStatusTransition extends BaseService
      * @param int $operator_id 操作者 ID（显式入参，默认 0）
      * @param string $ip 操作 IP（显式入参，默认空）
      * @param string $reason 变更原因（默认空）
+     * @param array|null $afterCommit 外层事务提交后需执行的联动
+     * @param array $allowedFrom 限制本次操作允许的源状态
      * @return bool true=已落定或已是目标状态；false=非法迁移 / 订单不存在 / 异常
      */
-    public function changeStatus($order_sn, $new_status, $operator_type = 'system', $operator_id = 0, $ip = '', $reason = '')
+    public function changeStatus($order_sn, $new_status, $operator_type = 'system', $operator_id = 0, $ip = '', $reason = '', &$afterCommit = null, array $allowedFrom = array())
     {
         $order_sn = (string) $order_sn;
         $newStatus = (string) $new_status;
@@ -107,6 +110,10 @@ class OrderStatusTransition extends BaseService
             $orderModuleKey = str_replace('_package', '', (string) (isset($order['module']) ? $order['module'] : ''));
 
             $fromStatus = isset($order['status']) ? (string) $order['status'] : OrderStatus::PENDING;
+            if ($allowedFrom && !in_array($fromStatus, $allowedFrom, true)) {
+                DB::rollback();
+                return false;
+            }
             if ($fromStatus === $newStatus) {
                 // 幂等重入（重复回调等）默认直接返回；若调用方显式携带原因或操作者，补一条留痕日志，
                 // 便于区分「未发生变更」与「变更被吞」。
@@ -125,7 +132,13 @@ class OrderStatusTransition extends BaseService
                 DB::commit();
                 // 部分退款并发收尾时，后到的同状态变更仍需按累计退款额补做比例冲销。
                 if ($newStatus === OrderStatus::PARTIAL_REFUNDED) {
-                    $this->dispatchRefundEffects($order);
+                    if (is_array($afterCommit)) {
+                        $afterCommit[] = function () use ($order) {
+                            $this->dispatchRefundEffects($order);
+                        };
+                    } else {
+                        $this->dispatchRefundEffects($order);
+                    }
                 }
                 return true;
             }
@@ -146,8 +159,22 @@ class OrderStatusTransition extends BaseService
             if ($newStatus === OrderStatus::PAID) {
                 $hasShippingPlugin = DB::tableExist('plugin')
                     && DB::table('plugin')->where('plugin_group', 'shipping')->exists();
-                if (!$hasShippingPlugin || $order['module'] != 'product') {
+                if (!$hasShippingPlugin || $order['module'] != 'product'
+                    || ($order['pay_id'] === 'cod' && !empty($order['shipped_at']))) {
                     $effectiveStatus = OrderStatus::COMPLETED;
+                }
+            }
+
+            $items = array();
+            if (($newStatus === OrderStatus::PAID && $isFirstPayment) || $newStatus === OrderStatus::CANCELLED) {
+                $items = (array) DB::table('order_item')->where('order_id', $order['order_id'])
+                    ->order('module ASC, item_id ASC, id ASC')->select();
+                if (Config::get('site.stock', false)) {
+                    foreach ($items as $item) {
+                        if ($item['module'] !== '' && DB::fieldExist($item['module'], 'stock')) {
+                            DB::table($item['module'])->where('id', (int) $item['item_id'])->lock('FOR UPDATE')->value('id');
+                        }
+                    }
                 }
             }
 
@@ -250,7 +277,11 @@ class OrderStatusTransition extends BaseService
                     'allow_aftersale' => '0',
                     'allow_comment' => '0',
                 ))->update();
-                OrderModuleLink::revokeOnFullRefund((string) $order['module'], $order_sn);
+                if (in_array($order['module'], array('vip', 'vip_package'), true)) {
+                    (new \Dou\Core\Service\Vip\VipService())->revokeOrder($order);
+                } else {
+                    OrderModuleLink::revokeOnFullRefund((string) $order['module'], $order_sn);
+                }
 
                 // 券未过期时退回，供会员继续使用；过期券不回流。
                 if (DB::tableExist('order_coupon') && DB::tableExist('coupon_log') && DB::tableExist('coupon')) {
@@ -283,8 +314,7 @@ class OrderStatusTransition extends BaseService
                         && OrderPolicy::isRefundable($order['module'])) ? '1' : '0',
                 ))->update();
 
-                $items = DB::table('order_item')->where('order_id', $order['order_id'])->order('id DESC')->select();
-                foreach ((array) $items as $item) {
+                foreach ($items as $item) {
                     // 开启库存功能时扣减实际库存：任何库存表中带 stock 字段的模块都适用，
                     // 与 OrderStockGuard::checkStock 的口径保持一致（product 额外累计销量）
                     $itemModule = isset($item['module']) ? (string) $item['module'] : '';
@@ -342,6 +372,29 @@ class OrderStatusTransition extends BaseService
             return false;
         }
 
+        if (is_array($afterCommit)) {
+            $afterCommit[] = function () use ($order, $order_sn, $newStatus, $isFirstPayment, $eventsToDispatch) {
+                $this->dispatchCommittedTransition($order, $order_sn, $newStatus, $isFirstPayment, $eventsToDispatch);
+            };
+        } else {
+            $this->dispatchCommittedTransition($order, $order_sn, $newStatus, $isFirstPayment, $eventsToDispatch);
+        }
+
+        return true;
+    }
+
+    /**
+     * 在最外层事务提交后派发订单联动。
+     *
+     * @param array $order 订单快照
+     * @param string $order_sn 订单号
+     * @param string $newStatus 目标状态
+     * @param bool $isFirstPayment 是否首次付款
+     * @param array $eventsToDispatch 待派发场景
+     * @return void
+     */
+    private function dispatchCommittedTransition(array $order, $order_sn, $newStatus, $isFirstPayment, array $eventsToDispatch)
+    {
         // 只在真实首次付款的提交后通知整单；不依赖商品联动开关或浏览器回跳。
         if ($newStatus === OrderStatus::PAID && $isFirstPayment) {
             try {
@@ -381,7 +434,6 @@ class OrderStatusTransition extends BaseService
             $this->dispatchRefundEffects($order);
         }
 
-        return true;
     }
 
     /**
@@ -731,16 +783,34 @@ class OrderStatusTransition extends BaseService
         }
 
         $status = isset($order['status']) ? (string) $order['status'] : '';
-        if (!in_array($status, array(OrderStatus::PAID, OrderStatus::COMPLETED), true)) {
+        $isVip = in_array($order['module'], array('vip', 'vip_package'), true);
+        if (!in_array($status, array(OrderStatus::PAID, OrderStatus::COMPLETED), true)
+            && !($isVip && $status === OrderStatus::PARTIAL_REFUNDED)) {
             return false;
         }
 
         $order['order_id'] = (int) $order['id'];
 
+        if ($isVip && !(new \Dou\Core\Service\Vip\VipService())->fulfill($order['id'])) {
+            return false;
+        }
+        if ($status === OrderStatus::PARTIAL_REFUNDED) {
+            return true;
+        }
+
         // 先补派 ORDER_PAID 场景（VIP / chat / geo / money 权益），再补积分/分销/等级
         if (!empty($order['item_link_status'])) {
             $items = DB::table('order_item')->where('order_id', $order['order_id'])->order('id DESC')->select();
             foreach ((array) $items as $item) {
+                if ($isVip && in_array($item['module'], array('vip', 'vip_package'), true)) {
+                    continue;
+                }
+                if ($item['module'] === 'geo_package') {
+                    if (!(new \Dou\Core\Service\Geo\GeoService())->handle(SceneNames::ORDER_PAID, array('order_item' => $item))) {
+                        return false;
+                    }
+                    continue;
+                }
                 $moduleKey = isset($item['module']) && $item['module'] !== ''
                     ? str_replace('_package', '', $item['module'])
                     : '';

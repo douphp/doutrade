@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Admin\Controller\Index;
@@ -66,6 +67,14 @@ class IndexController extends BaseController
      */
     public function index()
     {
+        $admin = auth('admin')->user();
+        if ($admin['action_list'] !== 'ALL') {
+            return $this->view('index_restricted.htm', array(
+                'sys_info' => $this->indexService->buildServerInfo(),
+                'log_list' => $this->indexService->getRecentAdminLogs(AdminLogAction::LOGIN_SUCCESS),
+            ));
+        }
+
         // 还原点自动清理：距最后一次创建 / 清理超过保留窗口才实际执行，未到期只读一次水位文件
         try {
             $cleanup = new SnapshotCleanupService(ROOT_PATH);
@@ -79,6 +88,7 @@ class IndexController extends BaseController
         // 临时文件独立按日清理，失败不影响首页渲染。
         try {
             (new TempCleanupService(STORAGE_PATH))->runScheduled();
+            app(\Dou\Admin\Service\File\SingleAttachmentService::class)->retryPurges();
         } catch (\Exception $e) {
             // 下次首页加载重试。
         } catch (\Throwable $e) {
@@ -96,10 +106,27 @@ class IndexController extends BaseController
             'rec' => 'default',
             'sys_info' => $this->indexService->buildSysInfo(),
             'page_list' => Page::pageNolevel(),
-            'log_list' => $this->indexService->getRecentAdminLogs(),
+            'log_list' => $this->indexService->getRecentAdminLogs(AdminLogAction::LOGIN_SUCCESS),
             'backup' => $this->indexService->buildBackupAssign(),
             'quick_start' => $this->indexService->buildQuickStartItems(),
         ]);
+    }
+
+    /**
+     * 异步刷新后台首页显示的云服务连通状态。
+     *
+     * @return \Dou\Core\Web\Http\JsonResponse 云服务连通状态
+     */
+    public function cloudHealth()
+    {
+        // 探测期间允许同一管理员继续发起其他后台请求。
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_write_close();
+        }
+
+        $response = ApiResponse::success($this->indexService->cloudConnectState(true));
+        $response->setHeader('Cache-Control', 'no-store');
+        return $response;
     }
 
     /**

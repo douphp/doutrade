@@ -49,20 +49,20 @@ class LianlianpayProvider implements PaymentPluginProviderInterface
                 array(
                     'field' => 'oid_partner',
                     'name' => '商户编号',
-                    'desc' => '商户编号是商户在连连钱包支付平台上开设的商户号码，为18位数字。',
+                    'desc' => '连连支付商户后台「商户信息」中的 18 位商户编号。',
                     'value' => '',
                 ),
                 array(
                     'field' => 'rsa_private_key',
                     'name' => '商户私钥',
                     'type' => 'textarea',
-                    'desc' => '秘钥格式注意不能修改（左对齐，右边有回车符），通过 openssl 工具生成。',
+                    'desc' => '连连支付商户后台「密钥管理」下载的商户私钥文件内容，需完整保留首尾标记与换行。',
                     'value' => '',
                 ),
                 array(
                     'field' => 'key',
                     'name' => '安全检验码',
-                    'desc' => '手动设置，以数字和字母组成的字符。',
+                    'desc' => '连连支付商户后台设置的安全校验码（MD5 密钥），与商户编号配对；回调地址由插件随下单请求自动提交，商户后台无需填写。',
                     'value' => '',
                 ),
             ),

@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Core\Service\User;
@@ -115,6 +116,39 @@ class VerificationTokenService extends BaseService
         $payload = $this->verify($token);
         return is_array($payload) && isset($payload['purpose']) && (string) $payload['purpose'] === (string) $purpose
             && $this->consumePayload($payload, true);
+    }
+
+    /**
+     * 生成绑定表单的图形验证码凭证。
+     *
+     * @param int $formId 表单标识
+     * @param string $word 验证码
+     * @return string 签名凭证
+     */
+    public function issueFormCaptcha($formId, $word)
+    {
+        $salt = \Dou\Core\Support\Str::randomHex(16);
+        return $this->issue(array('purpose' => 'form_captcha', 'form_id' => (int) $formId, 'salt' => $salt,
+            'answer' => hash_hmac('sha256', $salt . ':' . $word, $this->secret())));
+    }
+
+    /**
+     * 校验并消费 API 表单验证码。
+     *
+     * @param string $token 挑战凭证
+     * @param int $formId 表单标识
+     * @param string $word 用户输入
+     * @return bool 是否通过
+     */
+    public function consumeFormCaptcha($token, $formId, $word)
+    {
+        $payload = $this->verify($token);
+        if (!is_array($payload) || !isset($payload['purpose'], $payload['form_id'], $payload['salt'], $payload['answer'])
+            || $payload['purpose'] !== 'form_captcha' || (int) $payload['form_id'] !== (int) $formId) {
+            return false;
+        }
+        $answer = hash_hmac('sha256', $payload['salt'] . ':' . strtoupper(trim($word)), $this->secret());
+        return $this->consumePayload($payload, hash_equals($payload['answer'], $answer));
     }
 
     protected function stateDirectory()

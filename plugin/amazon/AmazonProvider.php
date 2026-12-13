@@ -49,16 +49,19 @@ class AmazonProvider implements ConnectPluginProviderInterface
                 array(
                     'field' => 'client_id',
                     'name' => 'CLIENT ID（客户端编号）',
-                    'desc' => '在 Login with Amazon 开发者控制台注册应用后生成的 Client ID。安全配置文件的「Web 设置」中，允许的源填站点地址，允许返回 URL 需登记本站回调地址（index.php?route=plugin/amazon/finish）。',
+                    'desc' => 'Login with Amazon 开发者控制台（developer.amazon.com）创建安全配置文件后生成的 Client ID；「Web 设置->允许的源」填站点地址。',
                     'value' => '',
                 ),
                 array(
                     'field' => 'client_secret',
                     'name' => 'CLIENT SECRET（客户端密钥）',
-                    'desc' => '与 Client ID 配对的 Client Secret，用于服务端以授权码换取访问令牌。',
+                    'desc' => '与 Client ID 配对的 Client Secret，用于服务端换取访问令牌。',
                     'value' => '',
                 ),
             ),
+            'callback_name' => '回调地址（允许的返回 URL）',
+            'callback_url' => ROOT_URL . 'index.php?route=plugin/amazon/finish',
+            'callback_desc' => '在开发者控制台「安全配置文件->Web 设置->允许的返回 URL」中填写此完整地址。',
         );
     }
 

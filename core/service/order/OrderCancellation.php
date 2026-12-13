@@ -3,19 +3,21 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Core\Service\Order;
 
 use Dou\Core\Domain\Order\OrderStatus;
 use Dou\Core\Facade\DB;
+use Dou\Core\Infra\Log\Log;
 use Dou\Core\Service\BaseService;
 use Dou\Core\Service\Payment\PaymentService;
 
@@ -56,38 +58,52 @@ class OrderCancellation extends BaseService
      * @param int $operatorId
      * @param string $ip
      * @param array $allowedStatuses 允许取消的源状态
+     * @param bool $returnedCod 已发货的货到付款订单是否已确认拒收退回
      * @return bool
      */
-    public function cancel($orderSn, $reason = '', $operatorType = 'system', $operatorId = 0, $ip = '', array $allowedStatuses = array(OrderStatus::PENDING))
+    public function cancel($orderSn, $reason = '', $operatorType = 'system', $operatorId = 0, $ip = '', array $allowedStatuses = array(OrderStatus::PENDING), $returnedCod = false)
     {
         $orderSn = (string) $orderSn;
         if ($orderSn === '') {
             return false;
         }
 
-        $order = DB::table('order')->where('order_sn', $orderSn)->find();
-        if (!$order) {
+        $effects = array();
+        try {
+            $cancelled = DB::transaction(function () use ($orderSn, $reason, $operatorType, $operatorId, $ip, $allowedStatuses, $returnedCod, &$effects) {
+                $order = DB::table('order')->where('order_sn', $orderSn)->lock('FOR UPDATE')->find();
+                if (!$order || !in_array((string) $order['status'], $allowedStatuses, true)) {
+                    return false;
+                }
+                $cod = (string) $order['status'] === OrderStatus::AWAITING_CONFIRMATION && $order['pay_id'] === 'cod';
+                if (($returnedCod && (!$cod || empty($order['shipped_at'])))
+                    || (!$returnedCod && !empty($order['shipped_at']))
+                    || ($operatorType !== 'admin' && $order['status'] !== OrderStatus::PENDING && !$cod)
+                    || (currency()->orderAmount($order) > 0 && $this->paymentService->remainingAmount($order, true) <= 0)) {
+                    return false;
+                }
+                if (!$this->transition->changeStatus($orderSn, OrderStatus::CANCELLED, $operatorType, $operatorId, $ip,
+                    $reason, $effects, $allowedStatuses)) {
+                    return false;
+                }
+                $this->paymentService->closePendingForOrder($orderSn, $reason !== '' ? $reason : 'order cancelled');
+                $this->paymentService->refundCapturedLegsOnCancel($orderSn, $reason);
+                $this->paymentService->refundWalletPaymentOnCancel($orderSn);
+                return true;
+            });
+        } catch (\Exception $e) {
+            Log::orderEvent('order_cancel_failed', array('order_sn' => $orderSn, 'operator_type' => $operatorType,
+                'operator_id' => (int) $operatorId), Log::ERROR);
             return false;
         }
 
-        $status = isset($order['status']) ? (string) $order['status'] : '';
-        if (!in_array($status, $allowedStatuses, true)) {
-            return false;
+        if ($cancelled) {
+            foreach ($effects as $effect) {
+                $effect();
+            }
+            Log::orderEvent('order_cancelled', array('order_sn' => $orderSn, 'operator_type' => $operatorType,
+                'operator_id' => (int) $operatorId));
         }
-
-        if (!$this->transition->changeStatus($orderSn, OrderStatus::CANCELLED, $operatorType, $operatorId, $ip, $reason)) {
-            return false;
-        }
-
-        // 订单已取消：关闭仍 pending 的支付尝试，防止用户继续在网关付款
-        $this->paymentService->closePendingForOrder($orderSn, $reason !== '' ? $reason : 'order cancelled');
-
-        // 已成功但未凑满订单的网关腿：登记待退款
-        $this->paymentService->refundCapturedLegsOnCancel($orderSn, $reason);
-
-        // 退回已扣的钱包腿（混合支付未付满场景）
-        $this->paymentService->refundWalletPaymentOnCancel($orderSn);
-
-        return true;
+        return $cancelled;
     }
 }

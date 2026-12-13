@@ -6,7 +6,7 @@ import { route } from '../../utils/route.js'
 import { douMsg } from '../../utils/ui.js'
 
 Page({
-  data: {} as Record<string, any>,
+  data: { channel: 'email', challenge: '', mobile: '', sending: false } as Record<string, any>,
 
   onLoad() {
     const that = this
@@ -36,28 +36,48 @@ Page({
     }
   },
 
+  chooseChannel(e: WechatMiniprogram.CustomEvent) {
+    this.setData({ channel: e.currentTarget.dataset.channel, challenge: '', mobile: '' })
+  },
+
   passwordReset(e: WechatMiniprogram.CustomEvent) {
-    // 业务文案由后端通过 message 下发（NOT_FOUND/SERVER_ERROR/OK 三种情形）
+    if (this.data.sending) return
+    const form = e.detail.value
+    const isSms = this.data.channel === 'sms'
+    const challenge = this.data.challenge
+    const mobile = challenge ? this.data.mobile : (form.mobile || '').trim()
+    const payload = isSms
+      ? challenge
+        ? {
+          act: 'sms_reset',
+          mobile,
+          challenge,
+          verification: form.verification,
+          password: form.password,
+          password_confirm: form.password_confirm,
+        }
+        : { act: 'sms_send', mobile }
+      : { email: (form.email || '').trim() }
+
+    this.setData({ sending: true })
     http
-      .post(route('user.password_reset_post'), {
-        email: e.detail.value.email,
-      })
-      .then(function (data) {
-        if ((data as any).__message) {
-          douMsg((data as any).__message)
+      .post(route('user.password_reset_post'), payload)
+      .then((data) => {
+        this.setData({ sending: false })
+        if (data.__message) douMsg(data.__message)
+        if (isSms && !challenge) {
+          this.setData({ challenge: data.challenge, mobile })
+        } else if (isSms) {
+          setTimeout(() => wx.redirectTo({ url: '/pages/user/login_account' }), 1200)
         }
-        setTimeout(function () {
-          wx.switchTab({ url: '/pages/index/index' })
-        }, 3000)
       })
-      .catch(function (err) {
-        if (err.message) {
-          douMsg(err.message)
-        }
+      .catch((err) => {
+        this.setData({ sending: false })
+        douMsg(err.message || 'request_failed')
       })
   },
 
-  douNavigateTo(e: WechatMiniprogram.TouchEvent) {
-    wx.navigateTo({ url: e.currentTarget.dataset.url })
+  resetChallenge() {
+    this.setData({ challenge: '' })
   },
 })

@@ -66,6 +66,10 @@ Page({
         })
       })
       .catch(function (err) {
+        if (err.errors && err.errors.reason === 'vip_reorder') {
+          douMsg(err.message, '/pages/order/user/show?order_sn=' + encodeURIComponent(that.data.orderSn))
+          return
+        }
         douMsg(err.message || 'request_failed')
       })
   },
@@ -178,14 +182,36 @@ Page({
     const that = this
     const delays = [1000, 1000, 2000, 3000, 4000]
     let attempt = 0
+    let vipAwaiting = ''
+    const detailUrl = '/pages/order/user/show?order_sn=' + encodeURIComponent(orderSn)
+    const finishWaiting = function () {
+      that.setData({ paying: false })
+      if (vipAwaiting) {
+        douMsg(that.data.lang['order_vip_' + vipAwaiting] || '已付款，VIP 开通处理中', detailUrl)
+        return
+      }
+      douMsg(that.data.lang.order_pay_confirming || '支付结果确认中，请稍后在订单列表查看', '/pages/order/user')
+    }
 
     const tick = function () {
       http
         .get(route('order.cashier.status'), { order_sn: orderSn })
         .then(function (data) {
-          if (data.paid) {
+          if (data.paid && data.vip_fulfillment !== 'pending' && data.vip_fulfillment !== 'manual_review') {
             that.setData({ paying: false })
-            douMsg('支付成功', '/pages/order/user')
+            if (data.vip_fulfillment) {
+              douMsg(that.data.lang['order_vip_' + data.vip_fulfillment] || '支付成功', detailUrl)
+            } else {
+              douMsg('支付成功', '/pages/order/user')
+            }
+            return
+          }
+          if (data.paid) {
+            vipAwaiting = data.vip_fulfillment
+          }
+          if (vipAwaiting === 'manual_review' || data.vip_fulfillment === 'reorder') {
+            vipAwaiting = data.vip_fulfillment
+            finishWaiting()
             return
           }
           if (data.finished) {
@@ -195,11 +221,7 @@ Page({
           }
           attempt++
           if (attempt >= delays.length) {
-            that.setData({ paying: false })
-            douMsg(
-              that.data.lang.order_pay_confirming || '支付结果确认中，请稍后在订单列表查看',
-              '/pages/order/user'
-            )
+            finishWaiting()
             return
           }
           setTimeout(tick, delays[attempt])
@@ -207,11 +229,7 @@ Page({
         .catch(function () {
           attempt++
           if (attempt >= delays.length) {
-            that.setData({ paying: false })
-            douMsg(
-              that.data.lang.order_pay_confirming || '支付结果确认中，请稍后在订单列表查看',
-              '/pages/order/user'
-            )
+            finishWaiting()
             return
           }
           setTimeout(tick, delays[attempt])

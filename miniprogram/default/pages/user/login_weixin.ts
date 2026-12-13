@@ -5,6 +5,8 @@ import { http } from '../../services/http.js'
 import { route } from '../../utils/route.js'
 import { douMsg } from '../../utils/ui.js'
 import { pageTitle } from '../../utils/page_title.js'
+import { bookingQuery, returnToBooking } from '../../utils/book_login.js'
+import { returnToAigcAfterLogin } from '../../utils/aigc_login.js'
 import { clearPromotionUserSn, getPromotionUserSn, setPromotionUserSn } from '../../utils/promotion.js'
 
 Page({
@@ -13,10 +15,13 @@ Page({
     agree: false,
     checkValue: 1,
     showTermCue: false,
+    return_chat: false,
   } as Record<string, any>,
 
   onLoad(options) {
+    this.setData({ bookingQuery: bookingQuery(options) })
     const that = this
+    that.setData({ return_chat: !!options && options.return_chat === '1' })
 
     that.parsePromotionFromOptions(options)
     that.wxLoginPreload()
@@ -87,25 +92,23 @@ Page({
       success(res) {
         if (res.code) {
           http
-            .get(route('user.weixin.login'), {
+            .post(route('user.weixin.login'), {
               code: res.code,
               phone_token: phoneToken,
               promotion_user_sn: getPromotionUserSn(),
             })
             .then(function (data) {
-              if (data.sns) {
-                wx.setStorageSync('sns', JSON.stringify(data.sns))
-                wx.navigateTo({ url: '/pages/user/sns_link' })
-              } else if (data.bind) {
-                clearPromotionUserSn()
-                wx.navigateTo({ url: '/pages/user/sns' })
-              } else if (data.user) {
+              if (data.user) {
                 authStore.login({
                   token: data.user.token,
                   user_id: data.user.user_id,
                 })
 
-                if (data.dou && data.dou.auth && data.dou.auth.is_work) {
+                if (returnToBooking(that.data.bookingQuery) || returnToAigcAfterLogin()) return
+
+                if (that.data.return_chat && getCurrentPages().length > 1) {
+                  wx.navigateBack()
+                } else if (data.dou && data.dou.auth && data.dou.auth.is_work) {
                   wx.setStorageSync('work', true)
                   wx.reLaunch({ url: '/pages/work/work' })
                 } else {
@@ -128,7 +131,7 @@ Page({
       success(res) {
         if (res.code) {
           http
-            .get(route('user.weixin.login'), {
+            .post(route('user.weixin.login'), {
               code: res.code,
               act: 'preload',
             })
@@ -145,12 +148,21 @@ Page({
 
   getPhoneNumber(e: WechatMiniprogram.CustomEvent) {
     const that = this
+    const code = e.detail && e.detail.code
+    if (!code) {
+      douMsg(this.data.lang.user_weixin_phone_required || '未取得手机号授权，请重新授权后登录。')
+      return
+    }
 
     http
-      .get(route('user.weixin.get_phone'), {
-        code: e.detail.code,
+      .post(route('user.weixin.get_phone'), {
+        code,
       })
       .then(function (data) {
+        if (!data.phone_token) {
+          douMsg(that.data.lang.user_weixin_phone_required || '未取得手机号授权，请重新授权后登录。')
+          return
+        }
         that.wxLogin(data.phone_token)
       })
       .catch(function (err) {
@@ -176,7 +188,12 @@ Page({
   },
 
   douNavigateTo(e: WechatMiniprogram.TouchEvent) {
-    wx.navigateTo({ url: e.currentTarget.dataset.url })
+    const url = String(e.currentTarget.dataset.url)
+    if (this.data.bookingQuery && /^\/pages\/user\/login_(weixin|phone|account)$/.test(url)) {
+      wx.redirectTo({ url: url + '?' + this.data.bookingQuery })
+      return
+    }
+    wx.navigateTo({ url })
   },
 
   douSwitchTab(e: WechatMiniprogram.TouchEvent) {

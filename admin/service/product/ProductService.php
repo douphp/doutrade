@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Admin\Service\Product;
@@ -17,8 +18,8 @@ namespace Dou\Admin\Service\Product;
 use Dou\Admin\Model\Product\Product;
 use Dou\Admin\Model\Product\ProductCategory;
 use Dou\Admin\Service\Concerns\DecoratesAdminMetadata;
+use Dou\Admin\Service\Concerns\SavesLanguageDrafts;
 use Dou\Admin\Service\Concerns\SavesMetadata;
-use Dou\Admin\Service\Language\LanguageDraftService;
 use Dou\Core\Facade\DB;
 use Dou\Core\Facade\Image;
 use Dou\Core\Filesystem\Storage;
@@ -53,6 +54,7 @@ class ProductService extends BaseService
 {
     use SavesMetadata;
     use DecoratesAdminMetadata;
+    use SavesLanguageDrafts;
     /** @var \Dou\Core\Filesystem\Disk */
     private $disk;
 
@@ -62,20 +64,15 @@ class ProductService extends BaseService
     /** @var MarkdownRenderer */
     private $markdown;
 
-    /** @var LanguageDraftService */
-    private $languageDraft;
-
     /**
      * @param PricingService $pricingService
      * @param MarkdownRenderer $markdown
-     * @param LanguageDraftService $languageDraft
      */
-    public function __construct(PricingService $pricingService, MarkdownRenderer $markdown, LanguageDraftService $languageDraft)
+    public function __construct(PricingService $pricingService, MarkdownRenderer $markdown)
     {
         $this->disk = Storage::disk('product');
         $this->pricingService = $pricingService;
         $this->markdown = $markdown;
-        $this->languageDraft = $languageDraft;
     }
 
     /**
@@ -162,10 +159,20 @@ class ProductService extends BaseService
      * 分类、品牌、会员价等周边数据由 Controller 另行 assign。
      *
      * @param string|int $itemId 预分配的商品 id（与上传图库等一致）
+     * @param string $draftToken 新建页草稿 token，传入时按草稿回显相册与附件
+     * @param int $adminId 当前管理员 id，草稿查询需与上传者匹配
      * @return array
      */
-    public function buildProductDefaultData($itemId)
+    public function buildProductDefaultData($itemId, $draftToken = '', $adminId = 0)
     {
+        if ($draftToken !== '' && $adminId > 0) {
+            $img_list_html = attachment()->galleryByDraft('product', $draftToken, 'admin', $adminId, 'gallery');
+            $attach_list_html = attachment()->attachListByDraft('product', $draftToken, 'admin', $adminId, 'attach');
+        } else {
+            $img_list_html = attachment()->gallery('product', $itemId, 'gallery');
+            $attach_list_html = '';
+        }
+
         $product = array(
             'id' => '',
             'title' => '',
@@ -175,14 +182,15 @@ class ProductService extends BaseService
             'description' => '',
             'image' => '',
             'sort' => '50',
+            'created_at' => date('Y-m-d H:i', time()),
             'price' => '0',
             'promote_price' => '0',
             'brand_id' => '',
             'stock' => '100',
             'point' => '0',
             'model_list' => '',
-            'img_list_html' => attachment()->gallery('product', $itemId, 'gallery'),
-            'attach_list_html' => '',
+            'img_list_html' => $img_list_html,
+            'attach_list_html' => $attach_list_html,
         );
 
         return $product;
@@ -224,7 +232,7 @@ class ProductService extends BaseService
             $content = attachment()->storeDraftContentImages('product', $content, 'admin', $adminId, $draftToken, 'content', '');
         }
         $data['content'] = $content;
-        $data['created_at'] = date('Y-m-d H:i', time());
+        $data['created_at'] = date('Y-m-d H:i', Util::toTimestamp(isset($data['created_at']) ? $data['created_at'] : '') ?: time());
 
         $data['operator_type'] = 'admin';
         $data['operator_id'] = $adminId;
@@ -235,7 +243,7 @@ class ProductService extends BaseService
         if ($metadataPlan !== null) {
             $data['metadata'] = $metadataPlan['json'];
         }
-        $languagePlan = $this->languageDraft->begin('product', $data, 0, $adminId);
+        $languagePlan = $this->languageDraftBegin('product', $data, 0, $adminId);
         unset($data['language_draft']);
 
         try {
@@ -255,7 +263,7 @@ class ProductService extends BaseService
                     }
                 }
 
-                $this->languageDraft->commit($languagePlan, $newId, $adminId);
+                $this->languageDraftCommit($languagePlan, $newId, $adminId);
                 if ($attributeService && $attributePlan) {
                     $attributeService->commitPending($attributePlan, $newId);
                 }
@@ -268,12 +276,12 @@ class ProductService extends BaseService
                 return $newId;
             });
         } catch (\Exception $e) {
-            $this->languageDraft->abort($languagePlan);
+            $this->languageDraftAbort($languagePlan);
             throw $e;
         }
 
         $this->metadataPurge($metadataPlan, $newId);
-        $this->languageDraft->purge($languagePlan, $newId);
+        $this->languageDraftPurge($languagePlan, $newId);
         audit()->writeAdminLog($adminId, AdminLogAction::CREATE, 1, (string) $data['title']);
 
         return $newId;
@@ -300,6 +308,7 @@ class ProductService extends BaseService
         $product['img_list_html'] = attachment()->gallery('product', $id, 'gallery');
         $product['attach_list_html'] = attachment()->attachList('product', $id, 'attach');
         $product['model_list'] = $this->buildProductModelHtml($product['model'], $id);
+        $product['created_at'] = date('Y-m-d H:i', Util::toTimestamp(isset($product['created_at']) ? $product['created_at'] : '') ?: time());
         $product['item_content'] = $this->markdown->toHtml($product['content']);
 
         return $product;
@@ -341,7 +350,7 @@ class ProductService extends BaseService
         unset($data['attribute_value'], $data['attribute_value_lang']);
 
         $metadataPlan = $this->metadataBegin('product', $data, $id, $this->metadataExistingRaw($product), $adminId);
-        $languagePlan = $this->languageDraft->begin('product', $data, $id, $adminId);
+        $languagePlan = $this->languageDraftBegin('product', $data, $id, $adminId);
         unset($data['language_draft']);
         $image = attachment()->store('product', $id, UploadedFile::fromGlobals('image'), 'main', AttachmentUploadOptions::create()->withThumbnail(Config::get('site.thumb_width', 0), Config::get('site.thumb_height', 0))->withUploader('admin', $adminId));
         $deleteImage = ($image === '' && !empty($data['image_delete']));
@@ -366,8 +375,10 @@ class ProductService extends BaseService
 
         try {
             DB::transaction(function () use ($product, $data, $metadataPlan, $id, $adminId, $languagePlan, $attributeService, $attributePlan) {
-                $product->fill($data, 'update')->save();
-                $this->languageDraft->commit($languagePlan, $id, $adminId);
+                if ($product->fill($data, 'update')->save() === false) {
+                    throw new DomainException(lang('operation_failed'), route('admin.product'));
+                }
+                $this->languageDraftCommit($languagePlan, $id, $adminId);
                 if ($attributeService && $attributePlan) {
                     $attributeService->commitPending($attributePlan, $id);
                 }
@@ -375,12 +386,12 @@ class ProductService extends BaseService
             });
         } catch (\Exception $e) {
             $this->metadataAbort($metadataPlan);
-            $this->languageDraft->abort($languagePlan);
+            $this->languageDraftAbort($languagePlan);
             throw $e;
         }
 
         $this->metadataPurge($metadataPlan, $id);
-        $this->languageDraft->purge($languagePlan, $id);
+        $this->languageDraftPurge($languagePlan, $id);
         if ($deleteImage && $oldImageNumber !== '') {
             attachment()->delete($oldImageNumber);
         }
@@ -531,15 +542,17 @@ class ProductService extends BaseService
         }
 
         if (isset($data['confirm'])) {
+            if (!Product::destroy($id)) {
+                throw new DomainException(lang('operation_failed'), route('admin.product'));
+            }
             audit()->writeAdminLog((int) auth('admin')->id(), AdminLogAction::DELETE, 1, (string) $title);
-            Product::destroy($id);
             return array(
                 'message' => lang('product_del_succes'),
                 'back_url' => route('admin.product'),
             );
         }
 
-        $delCheck = preg_replace('/d%/Ums', $title, lang('del_check'));
+        $delCheck = str_replace('d%', $title, lang('del_check'));
         return array(
             'message' => $delCheck,
             'back_url' => route('admin.product'),
@@ -617,17 +630,32 @@ class ProductService extends BaseService
                 throw new DomainException(lang('product_del_has_order'), route('admin.product'));
             }
 
-            Product::destroy($deletable);
-            audit()->writeAdminLog((int) auth('admin')->id(), AdminLogAction::DELETE, 1, 'bulk:PRODUCT (' . count($deletable) . ' items)' . ($skipped > 0 ? ', skipped:' . $skipped : ''), 'product');
-            $message = $skipped > 0
-                ? sprintf(lang('product_del_skip_has_order'), $skipped)
-                : lang('del_succes');
+            $deleted = Product::destroy($deletable);
+            if ($deleted === 0) {
+                throw new DomainException(lang('operation_failed'), route('admin.product'));
+            }
+            audit()->writeAdminLog((int) auth('admin')->id(), AdminLogAction::DELETE, 1, 'bulk:PRODUCT (' . $deleted . ' items)' . ($skipped > 0 ? ', skipped:' . $skipped : ''), 'product');
+            if ($deleted < count($deletable)) {
+                $message = sprintf(lang('del_batch_partial'), $deleted, count($ids) - $deleted);
+            } else {
+                $message = $skipped > 0 ? sprintf(lang('product_del_skip_has_order'), $skipped) : lang('del_succes');
+            }
 
             return array('message' => $message, 'back_url' => route('admin.product'));
         }
 
         if ($action === 'category_move') {
-            Product::whereIn('id', $ids)->update(array('category_id' => (int) Arr::get($data, 'new_cat_id', 0)));
+            $target = Arr::get($data, 'new_cat_id', '');
+            if ((!is_int($target) && !is_string($target)) || !Check::number((string) $target)) {
+                throw new DomainException(lang('category_select_empty'), route('admin.product'));
+            }
+            $categoryId = (int) $target;
+            if ($categoryId !== 0 && !ProductCategory::whereKey($categoryId)->exists()) {
+                throw new DomainException(lang('category_not_exist'), route('admin.product'));
+            }
+            if (Product::whereIn('id', $ids)->update(array('category_id' => $categoryId)) === false) {
+                throw new DomainException(lang('operation_failed'), route('admin.product'));
+            }
             audit()->writeAdminLog((int) auth('admin')->id(), AdminLogAction::UPDATE, 1, 'category_move:PRODUCT (' . count($ids) . ' items)', 'product');
             return array('message' => lang('category_move_batch_succes'), 'back_url' => route('admin.product'));
         }

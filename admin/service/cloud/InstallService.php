@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Admin\Service\Cloud;
@@ -29,6 +30,8 @@ use Dou\Core\Service\Metadata\MetadataTranslationStore;
 use Dou\Core\Service\Metadata\MetadataValues;
 use Dou\Core\Service\System\ModuleLanguageManifest;
 use Dou\Core\Service\System\ModuleSettingReader;
+use Dou\Core\Service\Upgrade\ModuleVersionStore;
+use Dou\Core\Service\Upgrade\PreflightService;
 use Dou\Core\Support\Arr;
 use Dou\Core\Support\FileHelper;
 use Dou\Core\Support\Naming;
@@ -145,7 +148,7 @@ class InstallService extends BaseService
         // 类缺失（旧版本代码窗口）时回退旧版基础目录可写检查，行为不劣化）
         if (class_exists('Dou\\Core\\Service\\Upgrade\\PreflightService')) {
             $preflight = new \Dou\Core\Service\Upgrade\PreflightService();
-            $report = $preflight->check($this->rootDir, $this->preflightAliasDirs());
+            $report = $preflight->check($this->rootDir, $this->preflightAliasDirs(), $type === 'module' && $mode === 'update');
             foreach (array_merge($report['warnings'], $report['notices']) as $preflightLine) {
                 $logs[] = (string) $preflightLine;
             }
@@ -1031,7 +1034,22 @@ class InstallService extends BaseService
         }
 
         $version = isset($params['version']) ? (string) $params['version'] : '';
+        $applyRecord = '';
+        if ($type === 'module' && $mode === 'update' && !empty($params['install_id']) && class_exists(PreflightService::class)) {
+            $record = array(
+                'install_id' => (string) $params['install_id'],
+                'cloud_id' => $cloudId,
+                'started_at' => time(),
+                'php_sapi' => PHP_SAPI,
+                'max_execution_time' => (string) ini_get('max_execution_time'),
+                'memory_limit' => (string) ini_get('memory_limit'),
+            );
+            $applyRecord = $this->writeApplyRecord($record);
+        }
         $wrong = $this->install($type, $cloudId, $mode, $version, isset($params['source']) && (string) $params['source'] === 'offline');
+        if ($applyRecord !== '') {
+            @unlink($applyRecord);
+        }
         // 附加说明无论成败都回传：失败时含快照回滚结果
         foreach ($this->installNotes as $note) {
             $logs[] = (string) $note;
@@ -1051,6 +1069,24 @@ class InstallService extends BaseService
         }
 
         return array('ok' => true, 'error' => '', 'logs' => $logs);
+    }
+
+    /**
+     * 持久化 apply 开始记录，异常中断时供下一次预检读取。
+     *
+     * @param array $record 模块升级会话与 PHP 环境
+     * @return string 诊断文件路径，写入失败时为空串
+     */
+    private function writeApplyRecord(array $record)
+    {
+        $path = $this->rootDir . PreflightService::APPLY_RECORD;
+        $temp = $path . '.tmp';
+        $json = json_encode($record);
+        if (is_string($json) && @file_put_contents($temp, $json, LOCK_EX) === strlen($json) && @rename($temp, $path)) {
+            return $path;
+        }
+        @unlink($temp);
+        return '';
     }
 
     /**
@@ -1468,6 +1504,16 @@ class InstallService extends BaseService
             if ($moduleManifest === null) {
                 $wrong[] = lang('cloud_module_manifest_missing');
                 $preApplyFailed = true;
+            } elseif ($mode === 'update') {
+                $installedVersion = (new ModuleVersionStore())->get($moduleManifest['module']);
+                if (!preg_match('/^\d{8}$/', (string) $moduleVersion)) {
+                    $wrong[] = lang('cloud_module_version_missing');
+                    $preApplyFailed = true;
+                } elseif ($installedVersion !== '' && strcmp($installedVersion, (string) $moduleVersion) > 0) {
+                    $wrong[] = $moduleManifest['module'] . ' 模块升级失败：安装包版本（' . $moduleVersion
+                        . '）低于已安装版本（' . $installedVersion . '），已拒绝执行降级。';
+                    $preApplyFailed = true;
+                }
             }
         }
 
@@ -1575,7 +1621,8 @@ class InstallService extends BaseService
                         }
                     }
                 } elseif (!$wrong) {
-                    $this->runModuleUpgrade($materialsRoot, $wrong, $manifest['module'], (string) $moduleVersion);
+                    $standardFile = $this->moduleMetadataStandard($itemDir, $manifest['module'], $cloudId);
+                    $this->runModuleUpgrade($materialsRoot, $wrong, $manifest['module'], (string) $moduleVersion, $standardFile);
                 }
             }
         } elseif ($type === 'system' || $type === 'miniprogram' || $type === 'dou') {
@@ -1598,13 +1645,12 @@ class InstallService extends BaseService
         }
 
         if ($wrong && !$preApplyFailed) {
-            // 模块 / 主题 / 插件「更新」失败优先快照回滚；模块无快照时回退 clearModule
-            // 卸载语义（含安装失败）；主题 / 插件与其它类型保持现场不动。
+            // 更新失败优先用快照还原。无快照时保留已安装模块，安装失败仍清理本次落地内容。
             // manifest 预校验失败时站点尚未改动，禁止 clearModule 破坏式清理。
             $restoreState = $this->tryRestoreUpdateSnapshot($type, $mode, $cloudId);
-            if ($restoreState === 'none' && $type === 'module' && empty($this->installNotes)) {
+            if ($restoreState === 'none' && $type === 'module' && $mode !== 'update' && empty($this->installNotes)) {
                 // 只有真正尝试过模块 SQL 的安装失败才需要 DROP；纯拷贝失败不得误删同名既有表
-                $this->clearModule($cloudId, $mode === 'update' || $sqlAttempted);
+                $this->clearModule($cloudId, $sqlAttempted);
             }
         }
         // 提示类日志放在回滚判定之后，避免误伤“无快照时是否 clearModule”的既有语义
@@ -1616,7 +1662,9 @@ class InstallService extends BaseService
             @unlink($itemZip);
         }
         FileHelper::delDir($itemDir);
-        @unlink($sqlInstallFile);
+        if (!$preApplyFailed) {
+            @unlink($sqlInstallFile);
+        }
         if ($type === 'module') {
             // 模块流程只清理本次已准备的 _action/；预校验失败时站点 _action/ 未被触碰
             if ($moduleFilesPrepared && is_dir($materialsRoot)) {
@@ -1642,6 +1690,34 @@ class InstallService extends BaseService
     }
 
     /**
+     * 定位应校验扩展字段的模块所带的结构标准。
+     *
+     * @param string $itemDir 本次解包目录
+     * @param string $moduleId 模块标识
+     * @param string $cloudId 云端包标识
+     * @return string|null 空字符串表示应校验但包内缺少标准
+     */
+    private function moduleMetadataStandard($itemDir, $moduleId, $cloudId)
+    {
+        $modules = array('product', 'article', 'doc', 'professional', 'solution', 'support', 'course',
+            'download', 'gallery', 'cases', 'video', 'item', 'equipment');
+        if (!in_array($moduleId, $modules, true)) {
+            return null;
+        }
+
+        foreach (array('storage/backup/', 'data/backup/') as $directory) {
+            foreach (array_unique(array($moduleId, $cloudId)) as $name) {
+                $file = $itemDir . '/' . $directory . $name . '.sql';
+                if (is_file($file)) {
+                    return $file;
+                }
+            }
+        }
+
+        return '';
+    }
+
+    /**
      * 模块更新：由核心 ModuleRunner 统一执行站点根 _action/upgrade.php。
      *
      * 站点根 _update/ 归系统升级专用；降级拒绝属「跳过执行」语义，不触发回滚，
@@ -1651,15 +1727,16 @@ class InstallService extends BaseService
      * @param array $wrong
      * @param string $moduleId 模块标识（manifest module）
      * @param string $moduleVersion 云端下发的模块版本
+     * @param string|null $standardFile 本次解包的模块结构标准
      * @return void
      */
-    private function runModuleUpgrade($materialsRoot, array &$wrong, $moduleId = '', $moduleVersion = '')
+    private function runModuleUpgrade($materialsRoot, array &$wrong, $moduleId = '', $moduleVersion = '', $standardFile = null)
     {
         if (!preg_match('/^\d{8}$/', (string) $moduleVersion)) {
             $wrong[] = lang('cloud_module_version_missing');
             return;
         }
-        if (!is_dir($materialsRoot)) {
+        if ($standardFile === null && !is_dir($materialsRoot)) {
             return;
         }
         if (!class_exists('Dou\\Core\\Service\\Upgrade\\ModuleRunner')) {
@@ -1672,7 +1749,10 @@ class InstallService extends BaseService
         $caught = null;
         try {
             $runner = new \Dou\Core\Service\Upgrade\ModuleRunner($this->rootDir, $materialsRoot);
-            $runner->runUpgrade($moduleId, $moduleVersion);
+            $result = $runner->runUpgrade($moduleId, $moduleVersion, $standardFile);
+            if (!empty($result['metadata_repaired'])) {
+                $this->installNotes[] = $moduleId . ' 模块已按安装包标准补齐扩展字段。';
+            }
         } catch (\Exception $e) {
             $caught = $e;
         } catch (\Throwable $e) {
@@ -1686,7 +1766,7 @@ class InstallService extends BaseService
         if ($caught === null) {
             return;
         }
-        if ($this->isOptionalUpdateHookError($caught)) {
+        if ($standardFile === null && $this->isOptionalUpdateHookError($caught)) {
             if (strpos($caught->getMessage(), '已拒绝执行降级') !== false) {
                 $this->installNotes[] = $caught->getMessage();
             }
@@ -1992,19 +2072,16 @@ class InstallService extends BaseService
         }
 
         if ($type === 'module') {
-            if ($mode === 'update') {
-                $siteTheme = (string) Config::get('site.site_theme', '');
-                if (Config::get('site.update_overwritten_theme', false) || $siteTheme === '' || $siteTheme === 'default') {
-                    // 覆盖全部文件：「升级时覆盖模板」开启，或站点使用默认模板（默认模板不受开关保护，始终覆盖）
-                    return $this->copyDirCollectFailures($itemDir, $this->rootDir, '');
-                }
-                // 关闭「升级时覆盖模板」仅保护非默认模板：跳过当前模板目录中已存在的文件，
-                // 其余文件（含默认模板 theme/default）仍无条件覆盖
-                return $this->copyDirCollectFailures($itemDir, $this->rootDir, '', '/theme/' . $siteTheme . '/', true, false);
+            // 安装 / 本地安装 / 升级共用同一覆盖语义：包内文件覆盖站点同名文件，
+            // 仅「关闭升级覆盖模板 + 使用非默认模板」时保留当前模板目录中的既有文件。
+            $siteTheme = (string) Config::get('site.site_theme', '');
+            if (Config::get('site.update_overwritten_theme', false) || $siteTheme === '' || $siteTheme === 'default') {
+                // 覆盖全部文件：「升级时覆盖模板」开启，或站点使用默认模板（默认模板不受开关保护，始终覆盖）
+                return $this->copyDirCollectFailures($itemDir, $this->rootDir, '');
             }
-
-            // 全新安装：保持原 FileHelper::copyDir(..., false, true) 语义，已存在目标文件不覆盖
-            return $this->copyDirCollectFailures($itemDir, $this->rootDir, '', '', false, true);
+            // 关闭「升级时覆盖模板」仅保护非默认模板：跳过当前模板目录中已存在的文件，
+            // 其余文件（含默认模板 theme/default）仍无条件覆盖
+            return $this->copyDirCollectFailures($itemDir, $this->rootDir, '', '/theme/' . $siteTheme . '/', true);
         }
 
         if ($type === 'miniprogram') {
@@ -2038,10 +2115,9 @@ class InstallService extends BaseService
      * @param string $relative 相对站点根的路径前缀（含结尾 /，用于错误提示）
      * @param string $skipDir 仅对目标路径命中的文件应用“已存在则跳过”
      * @param bool $onlyMissingInSkipDir true 时只跳过 $skipDir 内已存在的文件（模块更新保护当前模板）
-     * @param bool $skipExisting true 时所有已存在的目标文件都跳过（模块全新安装语义）
      * @return array 失败项的站点相对路径列表（目录创建失败时记目录本身）
      */
-    private function copyDirCollectFailures($sourceDir, $destinationDir, $relative, $skipDir = '', $onlyMissingInSkipDir = false, $skipExisting = false)
+    private function copyDirCollectFailures($sourceDir, $destinationDir, $relative, $skipDir = '', $onlyMissingInSkipDir = false)
     {
         $failures = array();
         if (!@is_dir($sourceDir)) {
@@ -2067,15 +2143,14 @@ class InstallService extends BaseService
                     $target,
                     $rel . '/',
                     $skipDir,
-                    $onlyMissingInSkipDir,
-                    $skipExisting
+                    $onlyMissingInSkipDir
                 ));
                 continue;
             }
 
             $inSkipDir = $onlyMissingInSkipDir && $skipDir !== ''
                 && strpos(str_replace('\\', '/', $target), str_replace('\\', '/', $skipDir)) !== false;
-            if (($skipExisting || $inSkipDir) && file_exists($target)) {
+            if ($inSkipDir && file_exists($target)) {
                 continue;
             }
             if (!@copy($source, $target) || !@is_file($target)) {
@@ -2436,10 +2511,11 @@ class InstallService extends BaseService
         $moduleFile = $this->rootDir . 'config/module.php';
         // 头部版权注释与安装包内 config/module.php 保持一致：写盘时一并拼接，避免安装/卸载重写后头部被冲掉。
         $payload = "<?php\n\n/**\n * DouPHP®\n * ------------------------------------------------------------------------------------\n"
-            . " * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)\n"
-            . " *\n * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。\n"
-            . " * 网站地址：http://www.douphp.com\n * ------------------------------------------------------------------------------------\n"
-            . " * Author: DouCo Co.,Ltd.\n * Release Date: 2026-09-08\n */\n\n"
+            . " * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。\n"
+            . " * 网站地址: http://www.douphp.com\n * ------------------------------------------------------------------------------------\n"
+            . " * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。\n"
+            . " * 授权协议: http://www.douphp.com/license.html\n * ------------------------------------------------------------------------------------\n"
+            . " * Author: DouCo® Co.,Ltd.\n * Release Date: 2026-12-12\n */\n\n"
             . "return " . Arr::export($output) . ";\n";
         // LOCK_EX：多 worker（FastCGI）下避免并发读到写了一半的文件。
         if (file_put_contents($moduleFile, $payload, LOCK_EX)) {
@@ -3677,7 +3753,7 @@ class InstallService extends BaseService
         // 全新安装等无快照场景不显示，避免误导。
         $snapshotCreated = ($type === 'system' && ($mode === 'update' || $mode === 'patch'))
             || (in_array($type, array('module', 'theme', 'plugin'), true) && $mode === 'update');
-        if ($snapshotCreated && !Config::get('site.close_update', false)
+        if ($snapshotCreated
             && app(AdminGate::class)->canAccess((array) auth('admin')->user(), 'cloud', 'snapshot')) {
             $viewLabel = lang_has('cloud_finish_note_view') ? (string) lang('cloud_finish_note_view') : '查看还原点';
             $btnNote = '<a class="btn-secondary" href="' . Util::absolutizeEntryUrl(route('admin.cloud.snapshot')) . '">' . $viewLabel . '</a>';

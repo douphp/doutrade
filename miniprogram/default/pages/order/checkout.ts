@@ -13,6 +13,8 @@ Page({
     isVisible: false,
     source: 'cart',
     submitting: false,
+    selecting_contact: false,
+    checkout_token: '',
     submit_token: '',
     quote_token: '',
     quote_mode: 'money',
@@ -80,6 +82,7 @@ Page({
     const that = this
     const seq = (that.previewSeq || 0) + 1
     that.previewSeq = seq
+    that.setData({ checkout_token: '' })
 
     const data = Object.assign(
       {
@@ -111,13 +114,14 @@ Page({
           amount: res.amount,
           order: res.order,
           mode: res.mode,
+          checkout_token: res.checkout_token || '',
         })
       })
       .catch(function (err) {
         if (that.previewSeq !== seq) {
           return
         }
-        const reason = err && err.data ? err.data.reason : ''
+        const reason = err && err.errors ? err.errors.reason : ''
         if (reason === 'quote_invalid' || reason === 'price_changed') {
           clearQuoteToken(that.quoteToken())
         }
@@ -127,16 +131,18 @@ Page({
 
   orderSuccess(e?: WechatMiniprogram.CustomEvent) {
     const that = this
-    if (that.data.submitting || !e) {
+    if (that.data.submitting || that.data.selecting_contact || !that.data.checkout_token || !e) {
       return
     }
 
     const form = e.detail.value || {}
+    that.setData({ submitting: true })
 
     authStore.ensureLogin().then(function (ok) {
-      if (!ok) return
-
-      that.setData({ submitting: true })
+      if (!ok || that.data.selecting_contact || !that.data.checkout_token) {
+        that.setData({ submitting: false })
+        return
+      }
 
       http
         .post(route('order.checkout.checkout_post'), {
@@ -145,6 +151,7 @@ Page({
           coupon_id: form.coupon_id || that.data.coupon_id || 0,
           quote_token: that.quoteToken(),
           submit_token: that.data.submit_token,
+          checkout_token: that.data.checkout_token,
           mode: that.data.mode || 'money',
         })
         .then(function (data) {
@@ -154,11 +161,15 @@ Page({
         })
         .catch(function (err) {
           that.setData({ submitting: false })
-          const reason = err && err.data ? err.data.reason : ''
+          const reason = err && err.errors ? err.errors.reason : ''
           if (reason === 'quote_invalid' || reason === 'price_changed') {
             clearQuoteToken(that.quoteToken())
+            that.setData({ checkout_token: '' })
           }
           douMsg(err.message || 'request_failed')
+          if (reason === 'checkout_changed' || reason === 'coupon_invalid' || reason === 'stock_error' || reason === 'cart_empty') {
+            that.preview()
+          }
         })
     })
   },
@@ -190,19 +201,24 @@ Page({
       })
   },
 
-  contactSelect(e?: WechatMiniprogram.TouchEvent) {
+  contactSelect(e?: WechatMiniprogram.TouchEvent, selectedId?: number) {
     const that = this
 
-    let contact_id = e ? e.currentTarget.dataset.contact_id : ''
+    let contact_id = selectedId || (e ? e.currentTarget.dataset.contact_id : '')
     if (!contact_id) {
       contact_id = that.data.contact_id || ''
     }
 
+    const seq = (that.contactSeq || 0) + 1
+    that.contactSeq = seq
+    that.setData({ selecting_contact: true })
     http
       .post(route('user.contact.info'), {
         contact_id,
       })
       .then(function (data) {
+        if (seq !== that.contactSeq) return
+        that.setData({ selecting_contact: false })
         if (data.contact) {
           that.setData({ contact: data.contact, contact_id: data.contact.id })
           that.contactList()
@@ -212,6 +228,8 @@ Page({
         }
       })
       .catch(function (err) {
+        if (seq !== that.contactSeq) return
+        that.setData({ selecting_contact: false })
         douMsg(err.message || 'request_failed')
       })
   },
@@ -245,8 +263,16 @@ Page({
     wx.navigateTo({ url: e.currentTarget.dataset.url })
   },
 
-  douRedirectTo(e: WechatMiniprogram.TouchEvent) {
-    wx.redirectTo({ url: e.currentTarget.dataset.url })
+  editCheckoutContact(e: WechatMiniprogram.TouchEvent) {
+    const that = this
+    wx.navigateTo({
+      url: e.currentTarget.dataset.url,
+      events: {
+        contactSaved(id: number) {
+          that.contactSelect(undefined, id)
+        },
+      },
+    })
   },
 
   douSwitchTab(e: WechatMiniprogram.TouchEvent) {

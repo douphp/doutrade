@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Core\Init;
@@ -526,8 +527,8 @@ trait InitTrait
      *
      * site.log_runtime 为全站总开关：false 时关闭 Log 并跳过全局钩子。
      * 总开关为 true 时：依本 Trait 内 {@see InitTrait::$logRuntimeForShell} 对应键为 false 则本端关闭；
-     * 否则启用日志，写入 ROOT_PATH/data/log/{front|admin|api}/，并注册全局兜底钩子。
-     * site.log_clean_keep_days：≤0 不自动清理；未配置时默认 30；≥1 时按该天数节流清理三端日志目录（约每 24 小时一次）。
+     * 否则启用日志，写入 storage/log/{front|admin|api}/，并注册全局兜底钩子。
+     * site.log_clean_keep_days：≤0 不自动清理；未配置时默认 30；≥1 时按该天数节流清理各端日志目录（约每 24 小时一次）。
      * 页面是否显示致命错误仍取决于 display_errors 等 PHP 配置。
      *
      * @return void

@@ -3,19 +3,19 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Api\Controller\Order;
 
 use Dou\Api\Controller\BaseController;
-use Dou\Core\Facade\DB;
 use Dou\Core\Foundation\Api\ApiCodes;
 use Dou\Core\Service\Order\OrderService as OrderCore;
 use Dou\Core\Support\Check;
@@ -126,19 +126,9 @@ class CartController extends BaseController
 
         $action = $request->alpha('action');
         $id = $request->integer('id', 0);
-        $itemNumber = $this->resolveUpdateNumber($request, $userId, $id, $action);
+        $itemNumber = $request->integer('item_number', 1);
 
-        $payload = $this->cartService->updateCartItem($userId, $id, $itemNumber);
-        if (empty($payload['ok'])) {
-            return ApiResponse::error(
-                ApiCodes::BUSINESS_RULE_VIOLATION,
-                isset($payload['msg']) ? (string) $payload['msg'] : lang('order_item_wrong'),
-                array('reason' => isset($payload['code']) ? (string) $payload['code'] : ''),
-                422
-            );
-        }
-
-        return ApiResponse::success((array) $payload);
+        return $this->cartResponse($this->cartService->updateCartItem($userId, $id, $itemNumber, $action));
     }
 
     /**
@@ -151,7 +141,7 @@ class CartController extends BaseController
     {
         $userId = $this->mustLoginUserId();
 
-        return ApiResponse::success($this->cartService->clearInvalid($userId));
+        return $this->cartResponse($this->cartService->clearInvalid($userId));
     }
 
     /**
@@ -164,9 +154,7 @@ class CartController extends BaseController
     {
         $userId = $this->mustLoginUserId();
         $id = $request->integer('id', 0);
-        $payload = $this->cartService->deleteCartItem($userId, $id);
-
-        return ApiResponse::success(is_array($payload) ? $payload : array());
+        return $this->cartResponse($this->cartService->deleteCartItem($userId, $id));
     }
 
     /**
@@ -214,23 +202,22 @@ class CartController extends BaseController
     }
 
     /**
-     * 根据 action 计算目标数量
+     * 返回购物车修改结果。
      *
-     * @param Request $request
-     * @param int $userId
-     * @param int $id
-     * @param string $action
-     * @return int
+     * @param array $payload 购物车服务结果
+     * @return Response
      */
-    private function resolveUpdateNumber(Request $request, $userId, $id, $action)
+    private function cartResponse(array $payload)
     {
-        if ($action === 'input') {
-            $itemNumber = $request->post('item_number');
-            return Check::number($itemNumber) ? (int) $itemNumber : 1;
+        if (empty($payload['ok'])) {
+            return ApiResponse::error(
+                ApiCodes::BUSINESS_RULE_VIOLATION,
+                isset($payload['msg']) ? (string) $payload['msg'] : lang('order_item_wrong'),
+                array('reason' => isset($payload['code']) ? (string) $payload['code'] : '')
+            );
         }
-        $itemNumber = DB::table('order_cart')->where('id', $id)->where('user_id', $userId)->value('item_number');
-        $itemNumber = $action === 'plus' ? $itemNumber + 1 : $itemNumber - 1;
-        return $itemNumber > 0 ? (int) $itemNumber : 1;
+
+        return ApiResponse::success($payload);
     }
 
     /**

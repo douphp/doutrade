@@ -3,30 +3,33 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Api\Controller\User;
 
+use Dou\Admin\Model\Product\Product as AdminProduct;
 use Dou\Api\Controller\BaseController;
 use Dou\Core\Facade\DB;
-use Dou\Core\Filesystem\Storage;
 use Dou\Core\Foundation\Api\ApiCodes;
 use Dou\Core\Foundation\Configuration\Config;
 use Dou\Core\Foundation\Exception\DomainException;
 use Dou\Core\Foundation\Extension\Module;
+use Dou\Core\Infra\Security\Captcha;
 use Dou\Core\Service\Attachment\AttachmentUploadOptions;
 use Dou\Core\Service\User\ApiTokenService;
 use Dou\Core\Service\User\UserAuthService;
 use Dou\Core\Service\User\UserPasswordService;
 use Dou\Core\Service\User\UserService;
 use Dou\Core\Service\User\VerificationTokenService;
+use Dou\Core\Service\Work\WorkService;
 use Dou\Core\Support\Check;
 use Dou\Core\Support\FileHelper;
 use Dou\Core\Support\Str;
@@ -34,7 +37,7 @@ use Dou\Core\Web\Http\ApiResponse;
 use Dou\Core\Web\Http\Request;
 use Dou\Core\Web\Http\Response;
 use Dou\Core\Web\Http\UploadedFile;
-use Dou\Front\Service\Mail\SiteMail;
+use Dou\Front\Service\File\FileService;
 use Dou\Front\Service\User\LoginService;
 use Dou\Front\Service\User\PasswordResetService;
 use Dou\Front\Service\User\ProfileService;
@@ -237,7 +240,8 @@ class UserController extends BaseController
 
         // 推广分销：候选 user_sn 由小程序端透传，统一由 helper 解析
         if ($checkVerification && !$this->consumeVerificationCode($request, $account, $expectedType, 'register')) {
-            throw new DomainException(lang('verification_wrong'));
+            $message = lang('verification_invalid_or_expired');
+            throw new DomainException($message, '', '', '', array('verification' => $message));
         }
         $lineage = user()->resolvePromotionLineage($request->input('promotion_user_sn'));
         $insertData = $this->registrationService->buildRegisterInsertData(
@@ -249,16 +253,7 @@ class UserController extends BaseController
             $phone
         );
 
-        // SNS 账号绑定（登录后关联）
-        $snsData = null;
-        if (!empty($post['sns']) && is_string($post['sns'])) {
-            $sns = json_decode(str_replace('\\', '', $post['sns']), true);
-            if (is_array($sns)) {
-                $snsData = array_merge(array('group' => 'wxlogin', 'apptype' => 'api'), $sns);
-            }
-        }
-
-        $result = $this->registrationService->createUser($insertData, $field, $snsData);
+        $result = $this->registrationService->createUser($insertData, $field);
         if (!$result['ok']) {
             throw new DomainException($result['error']);
         }
@@ -320,22 +315,12 @@ class UserController extends BaseController
     {
         $mobile = (string) $request->post('mobile', '');
         $payload = $this->verifiedVerificationPayload($request, 'sms', $mobile);
-        if ($payload === null) {
-            throw new DomainException(lang('verification_wrong'));
-        }
-        if (!$this->consumeVerificationCode($request, $mobile, 'sms', 'login')) {
-            throw new DomainException(lang('verification_wrong'));
+        if ($payload === null || !$this->consumeVerificationCode($request, $mobile, 'sms', 'login')) {
+            $message = lang('verification_invalid_or_expired');
+            throw new DomainException($message, '', '', '', array('verification' => $message));
         }
 
-        $result = $this->loginService->validatePhoneLogin(
-            $mobile,
-            (string) $request->post('verification', ''),
-            (string) $payload['code'],
-            (string) $payload['account'],
-            true,
-            $request->input('promotion_user_sn'),
-            (string) $request->ip()
-        );
+        $result = $this->loginService->validatePhoneLogin($mobile, $request->input('promotion_user_sn'), (string) $request->ip());
 
         $errors = array();
         if (!empty($result['errors'])) {
@@ -376,32 +361,75 @@ class UserController extends BaseController
      */
     public function passwordResetPost(Request $request)
     {
-        $post = $request->post();
-        $email = isset($post['email']) ? trim((string) $post['email']) : '';
+        $act = (string) $request->post('act', '');
+        if ($act === '') {
+            $email = trim((string) $request->post('email', ''));
+            if (!Check::email($email)) {
+                return ApiResponse::error(ApiCodes::INVALID_PARAMS, lang('user_email_cue'), array('email' => lang('user_email_cue')), 422);
+            }
+            $limit = $this->passwordResetService->sendResetMail($email);
+            if (!empty($limit['unavailable'])) {
+                return ApiResponse::error(ApiCodes::SERVER_ERROR, lang('user_password_reset_mail_unavailable'), array(), 503);
+            }
+            if ($limit) {
+                return $this->passwordResetRateLimit($limit);
+            }
 
-        if (!Check::email($email)) {
-            return ApiResponse::error(ApiCodes::INVALID_PARAMS, lang('user_email_cue'), array('email' => lang('user_email_cue')), 422);
+            return ApiResponse::success(array(), lang('user_password_reset_received'));
+        }
+        if ($act !== 'sms_send' && $act !== 'sms_reset') {
+            return ApiResponse::error(ApiCodes::INVALID_PARAMS, lang('illegal'), array(), 422);
         }
 
-        $tokenResult = $this->passwordResetService->createPasswordResetTokenForEmail($email);
-        if (!$tokenResult['ok']) {
-            // 统一成功文案，避免通过 404 枚举邮箱是否存在
-            return ApiResponse::success(array(), lang('user_password_mail_success') . $email);
+        $mobile = trim((string) $request->post('mobile', ''));
+        if (!Check::mobile($mobile)) {
+            return ApiResponse::error(ApiCodes::INVALID_PARAMS, lang('user_mobile_cue'), array('mobile' => lang('user_mobile_cue')), 422);
         }
 
-        $user = $tokenResult['user'];
-        $code = $tokenResult['token'];
-        // API 端 IS_MINIPROGRAM 下 route() 会生成 /pages/...，邮件链接必须显式走 Web 入口
-        $base = defined('ROOT_URL') ? ROOT_URL : (defined('HOME_URL') ? HOME_URL : '');
-        $resetUrl = rtrim($base, '/') . '/index.php?route=user/password_reset&act=password'
-            . '&uid=' . (int) $user['id']
-            . '&code=' . urlencode($code);
+        $tokens = new VerificationTokenService();
+        if ($act === 'sms_send') {
+            $result = $this->passwordResetService->sendResetCode($mobile);
+            if (!empty($result['retry_after'])) {
+                return $this->passwordResetRateLimit($result);
+            }
+            $verification = $result['verification'];
+            $challenge = $tokens->issue(array(
+                'purpose' => 'password_reset',
+                'account' => $mobile,
+                'type' => 'sms',
+                'code' => empty($verification) ? bin2hex(Captcha::verificationRandomBytes(16)) : $verification['code'],
+                'version' => empty($verification) ? bin2hex(Captcha::verificationRandomBytes(32)) : $result['version'],
+            ));
 
-        if (!SiteMail::sendUserPasswordResetMail($email, lang_all(), $user, $resetUrl)) {
-            return ApiResponse::error(ApiCodes::SERVER_ERROR, lang('mail_send_fail'), array(), 500);
+            return ApiResponse::success(array('challenge' => $challenge), lang('user_password_reset_received'));
         }
 
-        return ApiResponse::success(array(), lang('user_password_mail_success') . $user['email']);
+        $request->validate(array('password' => 'required|password|confirmed'), array(), true);
+        $challenge = (string) $request->post('challenge', '');
+        $code = (string) $request->post('verification', '');
+        $payload = $tokens->verify($challenge);
+        $grant = null;
+        if ($payload && isset($payload['version']) && $tokens->consumeCode($challenge, $mobile, 'sms', 'password_reset', $code)) {
+            $grant = $this->passwordResetService->authorizeCode($mobile, (string) $payload['version']);
+        }
+        if (!$grant || !$this->userPasswordService->writePassword($grant['user_id'], (string) $request->post('password'), '', $grant)) {
+            $message = lang('verification_wrong');
+            return ApiResponse::error(ApiCodes::BUSINESS_RULE_VIOLATION, $message, array('verification' => $message), 422);
+        }
+
+        return ApiResponse::success(array(), lang('user_password_reset_success'));
+    }
+
+    /**
+     * 返回密码找回请求的等待时间。
+     *
+     * @param array $limit 限流结果
+     * @return Response 限流响应
+     */
+    private function passwordResetRateLimit(array $limit)
+    {
+        header('Retry-After: ' . (int) $limit['retry_after']);
+        return ApiResponse::error(ApiCodes::RATE_LIMITED, $limit['msg'], array(), 429, array('retry_after' => $limit['retry_after']));
     }
 
     /**
@@ -669,10 +697,6 @@ class UserController extends BaseController
     {
         $payload = array();
         $module = $request->alpha('module');
-        $folder = $request->alpha('folder', 'no');
-        $folderPath = ($folder === 'yes') ? date('Ymd') . '/' : '';
-
-        $disk = Storage::build('images/' . $module . '/' . $folderPath);
 
         // item_id 必须按字符串处理：长 SN（aftersale/order_sn 等 20 位数字）经 integer() 会溢出为 PHP_INT_MAX。
         $itemIdRaw = (string) $request->input('item_id', '');
@@ -689,10 +713,11 @@ class UserController extends BaseController
         if ($itemId === '' && !$useDraft) {
             throw new DomainException(lang('file_draft_invalid'));
         }
-        if (!$useDraft) {
+        if ($module === 'product' && $type === 'gallery') {
+            $this->assertWorkProductGallery($userId, $itemId);
+        } elseif (!$useDraft) {
             // 编辑场景直写 owned 前必须证明业务主键归属当前会员（product 按工作台权限）
-            $fileService = new \Dou\Front\Service\File\FileService();
-            $fileService->assertOwnedItem($module, $itemId, $userId);
+            app(FileService::class)->assertOwnedItem($module, $itemId, $userId);
         }
 
         if ($type === 'content') {
@@ -719,10 +744,20 @@ class UserController extends BaseController
                 $html .= '<img src="' . attachment()->url($image) . '" data-file="' . $image . '" /><br/><br/>';
             }
             $payload['html'] = $html;
+        } elseif ($type === 'gallery' && FileService::galleryLimit($module) > 0) {
+            $customFilename = ($useDraft ? '' : $itemId . '_') . $type . '_' . Str::randomByType('number', 6, time());
+            $options = AttachmentUploadOptions::create()->withBasename($customFilename)->withImageWidth($imgWidth)
+                ->withWatermark(Config::get('site.watermark', false))->withBusinessField($field);
+            $galleryKeys = $useDraft ? FileService::galleryDraftKeys($module, $draftToken) : array();
+            FileService::storeGallery($module, $itemId, $useDraft ? $draftToken : '', $userId, UploadedFile::fromGlobals($field), $options, $galleryKeys);
+            $payload['img_list'] = $useDraft
+                ? attachment()->galleryByDraft($module, $galleryKeys, 'user', $userId, $type, true)
+                : attachment()->gallery($module, $itemId, $type, true);
         } elseif ($useDraft) {
             $customFilename = $type . '_' . Str::randomByType('number', 6, time());
             attachment()->storeDraft($module, UploadedFile::fromGlobals($field), 'user', $userId, $draftToken, $type, AttachmentUploadOptions::create()->withBasename($customFilename)->withImageWidth($imgWidth)->withWatermark(Config::get('site.watermark', false))->withBusinessField($field));
-            $payload['img_list'] = attachment()->galleryByDraft($module, $draftToken, 'user', $userId, $type, true);
+            $keys = $type === 'gallery' ? FileService::galleryDraftKeys($module, $draftToken) : $draftToken;
+            $payload['img_list'] = attachment()->galleryByDraft($module, $keys, 'user', $userId, $type, true);
         } else {
             $fileNumber = DB::table('file')->where('module', $module)->where('item_id', $itemId)->where('type', $type)->where('status', 'owned')->count();
             if ($fileNumber < 3) {
@@ -761,16 +796,20 @@ class UserController extends BaseController
         $module = (string) $fileInfo['module'];
         $itemId = (string) $fileInfo['item_id'];
         $type = (string) $fileInfo['type'];
-        if ((string) $fileInfo['status'] !== 'draft') {
-            $fileService = new \Dou\Front\Service\File\FileService();
-            $fileService->assertOwnedItem($module, $itemId, $userId);
+        $isDraft = (string) $fileInfo['status'] === 'draft';
+        if ($module === 'product' && $type === 'gallery') {
+            $this->assertWorkProductGallery($userId, $isDraft ? '' : $itemId);
+        } elseif (!$isDraft) {
+            app(FileService::class)->assertOwnedItem($module, $itemId, $userId);
         }
 
         attachment()->delete($number);
 
         $imgList = array();
-        if (!empty($fileInfo['draft_token']) && (string) $fileInfo['status'] === 'draft') {
-            $imgList = attachment()->galleryByDraft($module, (string) $fileInfo['draft_token'], 'user', $userId, $type, true);
+        if (!empty($fileInfo['draft_token']) && $isDraft) {
+            $rowKey = (string) $fileInfo['draft_token'];
+            $keys = $type === 'gallery' ? FileService::galleryDraftKeys($module, (string) $request->post('draft_token', '')) : array();
+            $imgList = attachment()->galleryByDraft($module, in_array($rowKey, $keys, true) ? $keys : $rowKey, 'user', $userId, $type, true);
         } else {
             $imgList = attachment()->gallery($module, $itemId, $type, true);
         }
@@ -778,6 +817,23 @@ class UserController extends BaseController
         return ApiResponse::success(array(
             'img_list' => $imgList,
         ));
+    }
+
+    /**
+     * 校验商品工作台权限与已有相册的归属。
+     *
+     * @param int $userId 当前会员
+     * @param string $itemId 已有商品主键，空串表示新增草稿
+     * @return void
+     */
+    private function assertWorkProductGallery($userId, $itemId)
+    {
+        $workId = (int) auth('api')->workId();
+        if ($userId <= 0 || $workId <= 0 || !Config::get('features.work', false)
+            || !app(WorkService::class)->checkPermission('product', $userId)
+            || ($itemId !== '' && !AdminProduct::ownedByWork($workId)->whereKey($itemId)->exists())) {
+            throw new DomainException(lang('file_no_permission'));
+        }
     }
 
     /**

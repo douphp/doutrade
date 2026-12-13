@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Core\Service\Order;
@@ -17,7 +18,10 @@ namespace Dou\Core\Service\Order;
 use Dou\Core\Domain\Order\OrderStatus;
 use Dou\Core\Facade\DB;
 use Dou\Core\Foundation\Configuration\Config;
+use Dou\Core\Foundation\Container\Container;
+use Dou\Core\Foundation\Extension\Module;
 use Dou\Core\Infra\Log\Log;
+use Dou\Core\Service\Aftersale\AftersaleAutoFlow;
 use Dou\Core\Service\BaseService;
 
 if (!defined('IN_DOUCO')) {
@@ -113,6 +117,9 @@ class OrderScheduledTasks extends BaseService
                 ->whereIn('module', array('product', 'item', 'equipment', 'course', 'download'))
                 ->where('shipped_at', 'IS NOT NULL')
                 ->where('shipped_at', '<', $time_limit)
+                ->where(function ($q) use ($time_limit) {
+                    $q->where('pay_id', '<>', 'cod')->whereOr('paid_at', '<', $time_limit);
+                })
                 ->limit(200);
 
             if (is_array($where_conditions) && !empty($where_conditions)) {
@@ -188,6 +195,9 @@ class OrderScheduledTasks extends BaseService
                 ->where('allow_aftersale', '1')
                 ->where('shipped_at', 'IS NOT NULL')
                 ->where('shipped_at', '<', $time_limit)
+                ->where(function ($q) use ($time_limit) {
+                    $q->where('pay_id', '<>', 'cod')->whereOr('paid_at', '<', $time_limit);
+                })
                 ->limit(200);
 
             if (is_array($where_conditions) && !empty($where_conditions)) {
@@ -210,19 +220,26 @@ class OrderScheduledTasks extends BaseService
      * 自动取消未付款超时订单（同步释放库存、优惠券、钱包腿与 pending 支付）。
      *
      * @param array $where_conditions 附加过滤条件
+     * @param int|null $cancelCount 本轮取消数量
      * @return bool
      */
-    public function autoCancelOrder($where_conditions = array())
+    public function autoCancelOrder($where_conditions = array(), &$cancelCount = null)
     {
+        $cancelCount = 0;
         try {
             // 与收银台、支付单过期时间共用同一口径：配置 <= 0 时按默认 60 分钟
             $timeoutMinutes = OrderCheckoutOptions::payTimeoutMinutes();
             $timeout = $timeoutMinutes * 60;
             $time_limit = date('Y-m-d H:i:s', time() - $timeout);
 
+            $orderTable = DB::tableName('order');
+            $paymentTable = DB::tableName('order_payment');
             $query_obj = DB::table('order')
                 ->where('status', OrderStatus::PENDING)
                 ->where('created_at', '<', $time_limit)
+                ->whereRaw('NOT EXISTS (SELECT 1 FROM ' . $paymentTable . ' p WHERE p.order_id = ' . $orderTable . '.id'
+                    . " AND p.status = 'pending' AND p.gateway NOT IN ('wallet', 'cod', 'offlinepay'))")
+                ->order('id ASC')
                 ->limit(200);
 
             if (is_array($where_conditions) && !empty($where_conditions)) {
@@ -244,6 +261,7 @@ class OrderScheduledTasks extends BaseService
                 }
                 if ($this->cancellation->cancel($orderSn, 'auto cancelled (timeout)', 'system', 0, '', array(OrderStatus::PENDING))) {
                     $cancelled = true;
+                    $cancelCount++;
                 }
             }
 
@@ -267,50 +285,181 @@ class OrderScheduledTasks extends BaseService
         }
         $ran = true;
 
-        $dir = defined('STORAGE_PATH') ? (STORAGE_PATH . 'state/') : (sys_get_temp_dir() . DIRECTORY_SEPARATOR);
+        if (PHP_SAPI === 'cli' || $this->hasRecentSchedule()) {
+            return false;
+        }
+        $self = $this;
+        register_shutdown_function(function () use ($self) {
+            $self->runBatch('traffic');
+        });
+        return true;
+    }
+
+    /**
+     * 判断固定调度最近是否正常执行。
+     *
+     * @return bool
+     */
+    public function hasRecentSchedule()
+    {
+        $marker = $this->stateDir() . 'order_cron.last';
+        clearstatcache(true, $marker);
+        return is_file($marker) && time() - (int) @filemtime($marker) < 300;
+    }
+
+    /**
+     * 在站点任务锁内执行收款对账及订单和售后超时处理。
+     *
+     * @param string $source cron/manual/traffic
+     * @param int $limit 本轮查单上限
+     * @return array 本轮结果
+     */
+    public function runBatch($source, $limit = 50)
+    {
+        $runId = uniqid('order-');
+        $dir = $this->stateDir();
         if (!is_dir($dir)) {
             @mkdir($dir, 0777, true);
         }
-        $lockFile = $dir . 'order_auto_tasks.lock';
-        $fp = @fopen($lockFile, 'cb');
+        $lockFile = $dir . 'order_tasks.lock';
+        $fp = @fopen($lockFile, 'c+b');
         if ($fp === false) {
-            $this->runAutoTasks();
-            return true;
+            Log::orderEvent('order_tasks_lock_failed', array('source' => $source, 'run_id' => $runId), Log::ERROR);
+            return array('status' => 'failed');
         }
-
         try {
             if (!@flock($fp, LOCK_EX | LOCK_NB)) {
-                return false;
+                return array('status' => 'busy');
             }
 
-            $mtime = @filemtime($lockFile);
-            if ($mtime && time() - $mtime < 60) {
-                @flock($fp, LOCK_UN);
-                return false;
+            $state = fstat($fp);
+            if ($source === 'traffic' && ($this->hasRecentSchedule()
+                || ($state['size'] > 0 && time() - (int) $state['mtime'] < 60))) {
+                return array('status' => 'skipped');
             }
-            @touch($lockFile);
-
-            $this->runAutoTasks();
-            @flock($fp, LOCK_UN);
-            return true;
+            rewind($fp);
+            $savedState = json_decode((string) stream_get_contents($fp), true);
+            $cursor = is_array($savedState) && isset($savedState['cursor']) ? (int) $savedState['cursor'] : 0;
+            $expiryCursor = is_array($savedState) && isset($savedState['expiry_cursor']) ? (int) $savedState['expiry_cursor'] : 0;
+            $captureCursor = is_array($savedState) && isset($savedState['capture_cursor']) ? (int) $savedState['capture_cursor'] : 0;
+            $entitlementCursor = is_array($savedState) && isset($savedState['entitlement_cursor']) ? (int) $savedState['entitlement_cursor'] : 0;
+            $start = microtime(true);
+            $errorCount = count($this->error_log);
+            $limit = max(1, (int) $limit);
+            $stats = DB::tableExist('order_payment')
+                ? $this->reconciliation->reconcilePendingPayments(array('limit' => $limit, 'cursor' => $cursor,
+                    'capture_cursor' => $captureCursor, 'source' => $source, 'run_id' => $runId))
+                : array();
+            $stats['expired'] = DB::tableExist('order_payment')
+                ? $this->reconciliation->expirePastDuePayments(array('limit' => $limit, 'cursor' => $expiryCursor,
+                    'source' => $source, 'run_id' => $runId), $expiryCursor)
+                : 0;
+            $stats['entitlements_retried'] = $this->retryEntitlements($limit, $entitlementCursor);
+            $stats['cancelled'] = 0;
+            $stats['aftersales'] = 0;
+            if ($source !== 'manual') {
+                $this->autoCancelOrder(array(), $stats['cancelled']);
+                $this->autoUpdateAftersaleStatus();
+                $this->autoUpdateComment();
+                if (Config::get('features.aftersale', false) && Module::has('aftersale') && class_exists(AftersaleAutoFlow::class)) {
+                    $stats['aftersales'] = Container::getInstance()->make(AftersaleAutoFlow::class)->run($limit);
+                }
+            }
+            $taskFailures = count($this->error_log) - $errorCount;
+            if ($source === 'cron' && $taskFailures === 0 && !@touch($dir . 'order_cron.last')) {
+                throw new \RuntimeException('order schedule marker could not be written');
+            }
+            rewind($fp);
+            ftruncate($fp, 0);
+            fwrite($fp, json_encode(array('cursor' => isset($stats['cursor']) ? (int) $stats['cursor'] : 0,
+                'expiry_cursor' => (int) $expiryCursor,
+                'capture_cursor' => isset($stats['capture_cursor']) ? (int) $stats['capture_cursor'] : 0,
+                'entitlement_cursor' => $entitlementCursor)));
+            fflush($fp);
+            $stats['status'] = $taskFailures === 0 ? 'completed' : 'failed';
+            $stats['failed'] = (isset($stats['failed']) ? (int) $stats['failed'] : 0) + $taskFailures;
+            $stats['source'] = $source;
+            $stats['run_id'] = $runId;
+            $stats['duration_ms'] = (int) round((microtime(true) - $start) * 1000);
+            Log::orderEvent($taskFailures === 0 ? 'order_tasks_completed' : 'order_tasks_failed',
+                $stats, $taskFailures === 0 ? Log::INFO : Log::ERROR);
+            return $stats;
         } catch (\Exception $e) {
-            $this->logError('order auto tasks error: ' . $e->getMessage());
-            return false;
+            Log::orderEvent('order_tasks_failed', array('source' => $source, 'run_id' => $runId), Log::ERROR);
+            return array('status' => 'failed');
+        } catch (\Throwable $e) {
+            Log::orderEvent('order_tasks_failed', array('source' => $source, 'run_id' => $runId), Log::ERROR);
+            return array('status' => 'failed');
         } finally {
+            @flock($fp, LOCK_UN);
             @fclose($fp);
         }
     }
 
     /**
-     * 依次执行三条自动任务。
+     * 按订单编号轮转补发已经收款的套餐权益。
      *
-     * @return void
+     * @param int $limit 每批订单数
+     * @param int $cursor 批次游标
+     * @return int 已补发订单数
      */
-    private function runAutoTasks()
+    private function retryEntitlements($limit, &$cursor)
     {
-        $this->autoCancelOrder();
-        $this->autoUpdateAftersaleStatus();
-        $this->autoUpdateComment();
+        $order = DB::tableName('order');
+        $item = DB::tableName('order_item');
+        $filters = array();
+        if (Config::get('features.vip', false)) {
+            $vip = DB::tableName('vip');
+            $filters[] = "(o.module IN ('vip_package','vip') AND EXISTS (SELECT 1 FROM $item i WHERE i.order_id=o.id AND i.snapshot IS NOT NULL)"
+                . " AND NOT EXISTS (SELECT 1 FROM $vip v WHERE v.order_sn=o.order_sn AND v.user_id=o.user_id))";
+        }
+        if (Config::get('features.geo', false)) {
+            $geo = DB::tableName('geo_subscription');
+            $filters[] = "(o.module='geo_package' AND NOT EXISTS (SELECT 1 FROM $geo g WHERE g.order_sn=o.order_sn))";
+        }
+        if (!$filters) {
+            return 0;
+        }
+        $query = DB::query("SELECT o.id, o.module FROM $order o WHERE o.id>" . (int) $cursor
+            . " AND o.status IN ('paid','completed','partial_refunded') AND (" . implode(' OR ', $filters)
+            . ') ORDER BY o.id ASC LIMIT ' . (int) $limit);
+        $count = 0;
+        $scanned = 0;
+        while ($row = DB::fetchAssoc($query)) {
+            $scanned++;
+            $cursor = (int) $row['id'];
+            try {
+                if ($row['module'] === 'geo_package') {
+                    $orderItem = DB::table('order_item')->where('order_id', $cursor)->where('module', 'geo_package')->find();
+                    $ok = $orderItem && (new \Dou\Core\Service\Geo\GeoService())->handle(
+                        \Dou\Core\Foundation\Event\Scene\SceneNames::ORDER_PAID, array('order_item' => $orderItem));
+                } else {
+                    $ok = (new \Dou\Core\Service\Vip\VipService())->fulfill($cursor);
+                }
+                if ($ok) {
+                    $count++;
+                } else {
+                    $this->logError('order entitlement retry failed', array('order_id' => $cursor));
+                }
+            } catch (\Exception $e) {
+                $this->logError('order entitlement retry failed: ' . $e->getMessage(), array('order_id' => $cursor));
+            }
+        }
+        if ($scanned < $limit) {
+            $cursor = 0;
+        }
+
+        return $count;
+    }
+
+    /**
+     * 获取任务锁和调度标记的目录。
+     *
+     * @return string
+     */
+    private function stateDir()
+    {
+        return defined('STORAGE_PATH') ? STORAGE_PATH . 'state/' : sys_get_temp_dir() . DIRECTORY_SEPARATOR;
     }
 
     /**

@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Front\Controller\Order;
@@ -106,6 +107,8 @@ class CheckoutController extends BaseController
             'order' => $this->orderView($preview),
             'quote_token' => isset($source['token']) ? (string) $source['token'] : '',
             'submit_token' => $submitToken,
+            'checkout_token' => $preview['checkout_token'],
+            'checkout_items' => $preview['checkout_items'],
             'act' => 'add',
         ]);
     }
@@ -172,10 +175,14 @@ class CheckoutController extends BaseController
             'postcode' => $request->postcode('postcode'),
             'source' => $source,
             'submit_token' => $submitToken,
+            'checkout_token' => (string) $request->input('checkout_token', ''),
         ));
 
         if (!$result['ok']) {
             $reason = isset($result['code']) ? (string) $result['code'] : '';
+            if ($request->wantsJson() && in_array($reason, array('checkout_changed', 'coupon_invalid'), true)) {
+                return ApiResponse::error(ApiCodes::BUSINESS_RULE_VIOLATION, (string) $result['msg'], array('reason' => $reason));
+            }
             if (in_array($reason, array('cart_empty', 'quote_invalid', 'price_changed'), true)) {
                 $redirect = route('order.cart');
             } else {
@@ -317,6 +324,8 @@ class CheckoutController extends BaseController
             'shipping_id' => $result['shipping_id'],
             'coupon_id' => $result['coupon_id'],
             'coupon_error' => isset($result['coupon_error']) ? $result['coupon_error'] : '',
+            'checkout_token' => $result['checkout_token'],
+            'checkout_items' => $result['checkout_items'],
             'shipping_fee' => $result['amount']['shipping_fee_format'],
             'coupon_amount' => $result['amount']['coupon_amount_format'],
             'order_amount' => $result['amount']['order_amount_format'],

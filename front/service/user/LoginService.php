@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Front\Service\User;
@@ -85,7 +86,7 @@ class LoginService extends BaseService
             return array(
                 'ok' => false,
                 'user' => null,
-                'errors' => array('username' => lang('login_ip_locked')),
+                'errors' => array('username' => lang('user_login_ip_locked')),
                 'field' => null,
             );
         }
@@ -128,8 +129,15 @@ class LoginService extends BaseService
                         $detailTag = UserLogDetail::PASSWORD_WRONG;
                     } else {
                         $newBcrypt = password_hash($passwordIn, PASSWORD_BCRYPT);
-                        DB::table('user')->where('id', $user['id'])->data(array('password' => $newBcrypt))->update();
-                        $user = DB::table('user')->where('id', $user['id'])->find();
+                        $changed = DB::table('user')->where('id', $user['id'])->where('password', $storedPwd)
+                            ->data(array('password' => $newBcrypt))->update();
+                        if ($changed) {
+                            $user['password'] = $newBcrypt;
+                        } else {
+                            $errors['password'] = lang('user_login_wrong');
+                            $detailTag = UserLogDetail::PASSWORD_WRONG;
+                            $skipFailIncrement = true;
+                        }
                     }
                 } else {
                     if (!password_verify($passwordIn, $storedPwd)) {
@@ -169,18 +177,14 @@ class LoginService extends BaseService
     }
 
     /**
-     * 验证手机验证码登录；命中且手机号不存在时自动创建账号。
+     * 处理已核验验证码的手机登录，手机号不存在时自动创建账号。
      *
      * @param string $mobile
-     * @param string $verCode 提交的验证码明文
-     * @param string $sessionCode $_SESSION[DOU_ID]['verification']['code']
-     * @param string $sessionAccount $_SESSION[DOU_ID]['verification']['account']
-     * @param bool $captchaOntime 验证码是否未过期（Captcha::ontime()）
      * @param mixed $promotionUserSn 推广候选 user_sn；新建账号时写入 direct_user_id（已有账号忽略）
      * @param string $ip 客户端 IP，业务用于 ip 失败计数限流（必传）
      * @return array ok, user, errors
      */
-    public function validatePhoneLogin($mobile, $verCode, $sessionCode, $sessionAccount, $captchaOntime, $promotionUserSn = '', $ip = '')
+    public function validatePhoneLogin($mobile, $promotionUserSn = '', $ip = '')
     {
         $mobile = Str::nullIfEmpty($mobile);
 
@@ -194,7 +198,7 @@ class LoginService extends BaseService
             return array(
                 'ok' => false,
                 'user' => null,
-                'errors' => array('mobile' => lang('login_ip_locked') ?: 'IP登录请求过于频繁，请 10 分钟后重试'),
+                'errors' => array('mobile' => lang('user_login_ip_locked') ?: 'IP登录请求过于频繁，请 10 分钟后重试'),
             );
         }
 
@@ -211,18 +215,6 @@ class LoginService extends BaseService
                 $lockedMinutes = ceil($lockedSeconds / 60);
                 $errors['mobile'] = (lang('login_account_locked') ?: '账户已被锁定') . "，请 {$lockedMinutes} 分钟后重试";
                 $detailTag = UserLogDetail::ACCOUNT_LOCKED;
-            }
-        }
-
-        if (!hash_equals(md5($verCode . DOU_SHELL), (string) $sessionCode) || $mobile != $sessionAccount) {
-            $errors['verification'] = lang('verification_wrong');
-            if ($detailTag === '') {
-                $detailTag = UserLogDetail::VERCODE_INVALID;
-            }
-        } elseif (!$captchaOntime) {
-            $errors['verification'] = lang('verification_outtime');
-            if ($detailTag === '') {
-                $detailTag = UserLogDetail::CAPTCHA_EXPIRED;
             }
         }
 

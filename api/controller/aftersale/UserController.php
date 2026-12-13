@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Api\Controller\Aftersale;
@@ -21,6 +22,7 @@ use Dou\Core\Web\Http\ApiResponse;
 use Dou\Core\Web\Http\Request;
 use Dou\Core\Web\Http\Response;
 use Dou\Front\Service\Aftersale\AftersaleService;
+use Dou\Front\Service\File\FileService;
 
 if (!defined('IN_DOUCO')) {
     die('Hacking attempt');
@@ -86,7 +88,9 @@ class UserController extends BaseController
             'title' => lang('aftersale_apply'),
             'order' => $result['order'],
             'item_list' => $result['item_list'],
-            'img_list' => attachment()->galleryByDraft('aftersale', $draftToken, 'user', $userId, 'gallery', true),
+            'whole_order' => $result['whole_order'],
+            'refund_amount_format' => $result['refund_amount_format'],
+            'img_list' => attachment()->galleryByDraft('aftersale', FileService::galleryDraftKeys('aftersale', $draftToken), 'user', $userId, 'gallery', true),
             'draft_token' => $draftToken,
         ));
     }
@@ -133,5 +137,51 @@ class UserController extends BaseController
         } else {
             return ApiResponse::error(ApiCodes::BUSINESS_RULE_VIOLATION, lang('aftersale_apply_wrong'), array(), 422);
         }
+    }
+
+    /**
+     * 买家查看自己的售后详情。
+     *
+     * @param Request $request 请求
+     * @return Response
+     */
+    public function show(Request $request)
+    {
+        $aftersale = $this->aftersaleService->buildAftersaleShowData($request->integer('id', 0), (int) auth('api')->id());
+        if (!$aftersale) {
+            return ApiResponse::error(ApiCodes::NOT_FOUND, lang('page_wrong'), array(), 404);
+        }
+        return ApiResponse::success(array('title' => lang('aftersale_detail'), 'aftersale' => $aftersale));
+    }
+
+    /**
+     * 买家填写退回物流。
+     *
+     * @param Request $request 请求
+     * @return Response
+     */
+    public function returnShip(Request $request)
+    {
+        $company = trim((string) $request->post('shipping_company', ''));
+        $trackingNo = trim((string) $request->post('tracking_no', ''));
+        if (Check::illegalChar($company) || Check::illegalChar($trackingNo) || strlen($company) > 255 || strlen($trackingNo) > 100) {
+            return ApiResponse::error(ApiCodes::INVALID_PARAMS, lang('aftersale_return_required'), array(), 422);
+        }
+        $result = $this->aftersaleService->submitReturnShipping($request->integer('id', 0), (int) auth('api')->id(), $company, $trackingNo, (string) $request->ip());
+        return $result['success'] ? ApiResponse::success(array(), lang('aftersale_return_success'))
+            : ApiResponse::error(ApiCodes::BUSINESS_RULE_VIOLATION, $result['error'], array(), 422);
+    }
+
+    /**
+     * 买家撤销自己的售后申请。
+     *
+     * @param Request $request 请求
+     * @return Response
+     */
+    public function cancel(Request $request)
+    {
+        $result = $this->aftersaleService->cancelAftersale($request->integer('id', 0), (int) auth('api')->id(), (string) $request->ip());
+        return $result['success'] ? ApiResponse::success(array(), lang('aftersale_cancel_success'))
+            : ApiResponse::error(ApiCodes::BUSINESS_RULE_VIOLATION, $result['error'], array(), 422);
     }
 }

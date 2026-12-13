@@ -1,17 +1,16 @@
 <?php
 
 /**
- * DouPHP
+ * DouPHP®
  * ------------------------------------------------------------------------------------
  * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
- * 网站地址：http://www.douphp.com
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；
- * 不允许对程序代码以任何形式任何目的的再发布。
- * 授权协议：http://www.douphp.com/license.html
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-04
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 /**
@@ -64,11 +63,13 @@ return [
             'show' => ['driver' => 'local', 'root' => 'images/slide/'],
 
             // aigc 生成产物私有落盘（不对外直链，统一经 /aigc/file 鉴权输出）
-            'aigc_works' => ['driver' => 'local', 'root' => 'storage/aigc/'],
+            // 私有持久文件按「语义父目录 + 模块」归位，避免模块名直接占用 storage 顶层
+            'aigc_works' => ['driver' => 'local', 'root' => 'storage/files/aigc/'],
         ],
 
         // 通用附件上传策略（type=attach，落盘到 images/{module}/attach/）
         // 由 admin 附件组件 admin.file.box 的 attach 分支读取；各模块共用同一份白名单
+        'admin_attach_max_kb' => 2097151,
         'attach_uploads' => [
             'allow_extensions' => 'pdf,doc,docx,xls,xlsx,ppt,pptx,txt,csv,zip,rar,7z',
             'upload_max_kb' => 20480,

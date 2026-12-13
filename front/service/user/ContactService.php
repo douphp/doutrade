@@ -3,17 +3,20 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Front\Service\User;
 
+use Dou\Core\Foundation\Exception\DomainException;
+use Dou\Core\Facade\DB;
 use Dou\Core\Service\BaseService;
 use Dou\Core\Service\User\UserContactQuery;
 use Dou\Front\Model\User\UserContact;
@@ -156,8 +159,17 @@ class ContactService extends BaseService
      */
     public function setDefaultContact($userId, $id)
     {
-        UserContact::where('user_id', $userId)->update(array('is_default' => 0));
-        UserContact::where('id', $id)->where('user_id', $userId)->update(array('is_default' => 1));
+        DB::transaction(function () use ($userId, $id) {
+            $contacts = DB::table('user_contact')->where('user_id', $userId)->order('id ASC')->lock()->select();
+            foreach ($contacts as $contact) {
+                if ((int) $contact['id'] === (int) $id) {
+                    UserContact::where('user_id', $userId)->update(array('is_default' => 0));
+                    UserContact::where('id', $id)->where('user_id', $userId)->update(array('is_default' => 1));
+                    return;
+                }
+            }
+            throw new DomainException(lang('illegal'), route('user.contact'));
+        });
     }
 
     /**

@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Core\Service\Aftersale;
@@ -72,7 +73,7 @@ class AftersaleService extends BaseService
     {
         // 订单状态与模块策略：充值套餐是现金等价物，积分兑换订单不允许退款，均不开放售后
         $order = DB::table('order')
-            ->field('id, module, mode, status, allow_aftersale, shipped_at')
+            ->field('id, module, mode, status, allow_aftersale, shipped_at, paid_at, pay_id')
             ->where('id', intval($order_id))
             ->where('user_id', intval($user_id))
             ->where('status', 'IN', array(OrderStatus::PAID, OrderStatus::COMPLETED, OrderStatus::PARTIAL_REFUNDED))
@@ -90,18 +91,46 @@ class AftersaleService extends BaseService
             return false;
         }
 
-        // 申请资格不得延长固定时限：始终以发货时间 + 配置小时为准
-        if (!empty($order['shipped_at'])) {
+        // 货到付款的时限从真实收款开始，运输时间不计入售后期限。
+        $windowStart = $this->aftersaleWindowStart($order);
+        if ($windowStart > 0) {
             $timeout = (Config::has('param.order_allow_aftersale_time')
                 ? intval(Config::get('param.order_allow_aftersale_time'))
                 : 168) * 3600;
-            $shippedAt = strtotime((string) $order['shipped_at']);
-            if ($shippedAt !== false && $shippedAt + $timeout <= time()) {
+            if ($windowStart + $timeout <= time()) {
                 return false;
             }
         }
 
         return true;
+    }
+
+    /**
+     * 判断订单是否处于整单取消阶段。
+     *
+     * @param array $order 订单快照
+     * @return bool
+     */
+    public function requiresWholeOrderCancellation(array $order)
+    {
+        return (string) $order['module'] === 'product'
+            && (string) $order['status'] === OrderStatus::PAID
+            && empty($order['shipped_at']);
+    }
+
+    /**
+     * 与自动关闭任务对齐售后时限起点。
+     *
+     * @param array $order 订单快照
+     * @return int 起点时间戳，未履约时为零
+     */
+    private function aftersaleWindowStart(array $order)
+    {
+        $shippedAt = empty($order['shipped_at']) ? 0 : (int) strtotime((string) $order['shipped_at']);
+        if ((string) $order['pay_id'] === 'cod' && !empty($order['paid_at'])) {
+            return max($shippedAt, (int) strtotime((string) $order['paid_at']));
+        }
+        return $shippedAt;
     }
 
     /**
@@ -133,7 +162,6 @@ class AftersaleService extends BaseService
     public function getAftersaleItemList($order_id, $aftersale_item_list = array(), $show_all = false, array $order_item_ids = array(), array $quantity_map = array())
     {
         $aftersale_item_list = is_array($aftersale_item_list) ? $aftersale_item_list : array();
-        $item_list = array();
 
         /* 获取产品列表 */
         $rows = DB::table('order_item')
@@ -141,35 +169,61 @@ class AftersaleService extends BaseService
             ->order('id DESC')
             ->select();
 
-        // 订单币快照：外币订单的单价按订单币列展示，旧单回退基准列
         $order = DB::table('order')->where('id', intval($order_id))->find();
+        $rows = $this->filterOrderItems((array) $rows, $show_all ? array() : $aftersale_item_list, $order_item_ids);
+
+        return $this->formatOrderItems($rows, $order, $show_all ? $aftersale_item_list : array(), $quantity_map);
+    }
+
+    /**
+     * 按申请的商品和订单行筛选订单商品，保留原顺序。
+     *
+     * @param array $rows 订单商品行
+     * @param array $itemIds 商品 ID
+     * @param array $orderItemIds 订单商品行 ID
+     * @return array 匹配的订单商品行
+     */
+    private function filterOrderItems(array $rows, array $itemIds, array $orderItemIds)
+    {
+        return array_filter($rows, function ($row) use ($itemIds, $orderItemIds) {
+            return (!$orderItemIds || in_array((int) $row['id'], $orderItemIds, true))
+                && (!$itemIds || in_array($row['item_id'], $itemIds));
+        });
+    }
+
+    /**
+     * 格式化售后订单商品。
+     *
+     * @param array $rows 订单商品行
+     * @param array|null $order 订单快照
+     * @param array $selectedIds 需要标记选中的商品 ID
+     * @param array $quantities 按订单商品行 ID 索引的展示数量
+     * @param array|null $thumbs 按模块和商品 ID 索引的预读缩略图
+     * @return array 售后商品列表
+     */
+    private function formatOrderItems(array $rows, $order, array $selectedIds, array $quantities, $thumbs = null)
+    {
+        // 订单币快照：外币订单的单价按订单币列展示，旧单回退基准列
         $orderCtx = currency()->contextForOrder($order);
         $useOrderCurrency = !currency()->isBase($orderCtx);
+        $item_list = array();
 
-        foreach ((array) $rows as $row) {
-            if (!empty($order_item_ids) && !in_array((int) $row['id'], $order_item_ids, true)) {
-                continue;
-            }
-
-            $cur = false;
-            if ($show_all) {
-                $cur = in_array($row['item_id'], $aftersale_item_list) ? true : false;
-            } else {
-                if ($aftersale_item_list && !in_array($row['item_id'], $aftersale_item_list)) {
-                    continue;
-                }
-            }
-
+        foreach ($rows as $row) {
             // 格式化价格（外币订单取订单币单价）
             if ($useOrderCurrency && isset($row['currency_price'])) {
                 $price = Util::formatCurrency($row['currency_price'], $orderCtx);
             } else {
                 $price = Util::formatPrice($row['price']);
             }
-            $image = DB::table($row['module'])->where('id', intval($row['item_id']))->value('image');
+            if ($thumbs === null) {
+                $image = DB::table($row['module'])->where('id', intval($row['item_id']))->value('image');
+                $thumb = attachment()->url($image, true);
+            } else {
+                $thumb = isset($thumbs[$row['module']][(int) $row['item_id']]) ? $thumbs[$row['module']][(int) $row['item_id']] : '';
+            }
             $url = route($row['module'] . '.show', ['id' => $row['item_id']]);
-            $itemNumber = isset($quantity_map[(int) $row['id']])
-                ? (int) $quantity_map[(int) $row['id']]
+            $itemNumber = isset($quantities[(int) $row['id']])
+                ? (int) $quantities[(int) $row['id']]
                 : (int) $row['item_number'];
 
             $item_list[] = array(
@@ -177,9 +231,9 @@ class AftersaleService extends BaseService
                 "attribute_name" => isset($row['attribute_name']) ? (string) $row['attribute_name'] : '',
                 "item_id" => $row['item_id'],
                 "name" => $row['name'],
-                "thumb" => attachment()->url($image, true),
+                "thumb" => $thumb,
                 "url" => $url,
-                "cur" => $cur,
+                "cur" => in_array($row['item_id'], $selectedIds),
                 "item_number" => $itemNumber,
                 "price" => $price
             );
@@ -211,6 +265,128 @@ class AftersaleService extends BaseService
             $itemIds[] = (int) $row['item_id'];
         }
         return $itemIds;
+    }
+
+    /**
+     * 展示实际申请的订单行及数量，兼容历史按商品记录的申请。
+     *
+     * @param int $orderId 订单 ID
+     * @param int $aftersaleId 售后单 ID
+     * @return array 售后商品列表
+     */
+    public function getAppliedItems($orderId, $aftersaleId)
+    {
+        $rows = DB::table('aftersale_item')->where('aftersale_id', (int) $aftersaleId)->select();
+        list($itemIds, $orderItemIds, $quantities) = $this->appliedItemSelection((array) $rows);
+
+        return $itemIds ? $this->getAftersaleItemList($orderId, $itemIds, false, $orderItemIds, $quantities) : array();
+    }
+
+    /**
+     * 批量生成售后列表商品，复用当前页预读的订单和订单商品。
+     *
+     * @param array $orderIdsByAftersale 按售后单 ID 索引的订单 ID
+     * @param array $orders 按订单 ID 索引的订单快照
+     * @param array $orderItems 按订单 ID 分组的订单商品，组内按 ID 倒序
+     * @return array 按售后单 ID 索引的商品列表
+     */
+    public function getAppliedItemsMap(array $orderIdsByAftersale, array $orders, array $orderItems)
+    {
+        if (!$orderIdsByAftersale) {
+            return array();
+        }
+
+        $appliedRows = DB::table('aftersale_item')->whereIn('aftersale_id', array_keys($orderIdsByAftersale))->select();
+        $applications = array();
+        foreach ((array) $appliedRows as $row) {
+            $applications[(int) $row['aftersale_id']][] = $row;
+        }
+
+        $selectedRows = array();
+        $quantitiesByAftersale = array();
+        $itemIdsByModule = array();
+        foreach ($applications as $aftersaleId => $rows) {
+            $orderId = $orderIdsByAftersale[$aftersaleId];
+            if (empty($orderItems[$orderId])) {
+                continue;
+            }
+            list($itemIds, $orderItemIds, $quantities) = $this->appliedItemSelection($rows);
+            $selectedRows[$aftersaleId] = $this->filterOrderItems($orderItems[$orderId], $itemIds, $orderItemIds);
+            $quantitiesByAftersale[$aftersaleId] = $quantities;
+            foreach ($selectedRows[$aftersaleId] as $row) {
+                $itemIdsByModule[$row['module']][(int) $row['item_id']] = true;
+            }
+        }
+
+        $thumbs = $this->loadAppliedItemThumbs($itemIdsByModule);
+        $items = array();
+        foreach ($selectedRows as $aftersaleId => $rows) {
+            $orderId = $orderIdsByAftersale[$aftersaleId];
+            $order = isset($orders[$orderId]) ? $orders[$orderId] : null;
+            $items[$aftersaleId] = $this->formatOrderItems($rows, $order, array(), $quantitiesByAftersale[$aftersaleId], $thumbs);
+        }
+
+        return $items;
+    }
+
+    /**
+     * 批量读取申请商品的缩略图。
+     *
+     * @param array $itemIdsByModule 按模块分组的商品 ID 集合
+     * @return array 按模块和商品 ID 索引的缩略图
+     */
+    private function loadAppliedItemThumbs(array $itemIdsByModule)
+    {
+        $thumbs = array();
+        $references = array();
+        $fileNumbers = array();
+        foreach ($itemIdsByModule as $module => $ids) {
+            $rows = DB::table($module)->field('id, image')->whereIn('id', array_keys($ids))->select();
+            foreach ((array) $rows as $row) {
+                $image = $row['image'];
+                if (is_string($image) && strrchr($image, '.') === '.file') {
+                    $fileNumbers[$image] = true;
+                    $references[$module][(int) $row['id']] = $image;
+                } else {
+                    // 普通图片路径沿用单条解析的缩略图规则。
+                    $thumbs[$module][(int) $row['id']] = attachment()->url($image, true);
+                }
+            }
+        }
+        if ($fileNumbers) {
+            $fileThumbs = attachment()->urlBatch(array_keys($fileNumbers), true);
+            foreach ($references as $module => $numbers) {
+                foreach ($numbers as $id => $number) {
+                    $thumbs[$module][$id] = isset($fileThumbs[$number]) ? $fileThumbs[$number] : '';
+                }
+            }
+        }
+
+        return $thumbs;
+    }
+
+    /**
+     * 提取申请商品、订单行和数量，兼容未记录订单行 ID 的旧明细。
+     *
+     * @param array $rows 售后申请商品行
+     * @return array 商品 ID、订单商品行 ID、按订单商品行 ID 索引的数量
+     */
+    private function appliedItemSelection(array $rows)
+    {
+        $itemIds = array();
+        $quantities = array();
+        $hasLegacyRows = false;
+        foreach ($rows as $row) {
+            $itemIds[] = (int) $row['item_id'];
+            $orderItemId = (int) $row['order_item_id'];
+            if ($orderItemId <= 0) {
+                $hasLegacyRows = true;
+                continue;
+            }
+            $quantities[$orderItemId] = (int) $row['quantity'];
+        }
+
+        return array($itemIds, $hasLegacyRows ? array() : array_keys($quantities), $quantities);
     }
 
     /**
@@ -268,7 +444,9 @@ class AftersaleService extends BaseService
             return;
         }
 
-        DB::table('order')->where('id', (int) $order['id'])->data(array('aftersale_status' => 2))->update();
+        if (DB::table('order')->where('id', (int) $order['id'])->data(array('aftersale_status' => 2))->update() === false) {
+            throw new \RuntimeException('order aftersale status write failed');
+        }
 
         // 未发货退款或退货退款回补库存；已发货仅退款不回补。
         $restoreStock = ((string) $order['module'] === 'product')
@@ -286,11 +464,13 @@ class AftersaleService extends BaseService
                 continue;
             }
 
-            DB::table('order_item')
+            if (DB::table('order_item')
                 ->where('id', $orderItemId)
                 ->where('order_id', $orderId)
                 ->data(array('aftersale' => 1))
-                ->update();
+                ->update() === false) {
+                throw new \RuntimeException('order item aftersale status write failed');
+            }
 
             if (!$restoreStock || $itemId <= 0) {
                 continue;
@@ -298,10 +478,12 @@ class AftersaleService extends BaseService
 
             // 与支付扣减对称恢复：库存加回、销量回退（销量不得为负）。
             // 幂等由 settle() 的「仅首次迁入 REFUNDED 才执行本方法」保证，重复 settle 不会重复加库存。
-            DB::query("UPDATE `" . DB::tableName('product') . "`"
+            if (DB::query("UPDATE `" . trim(DB::tableName('product'), '`') . "`"
                 . " SET `stock` = `stock` + " . $quantity
                 . ", `sales` = CASE WHEN `sales` >= " . $quantity . " THEN `sales` - " . $quantity . " ELSE 0 END"
-                . " WHERE `id` = " . $itemId);
+                . " WHERE `id` = " . $itemId) === false) {
+                throw new \RuntimeException('aftersale stock restoration failed');
+            }
         }
 
         // 关联模块撤销：整单退款由 OrderStatusTransition::REFUNDED -> OrderModuleLink::revokeOnFullRefund 统一处理。
@@ -327,7 +509,7 @@ class AftersaleService extends BaseService
         }
 
         $order = DB::table('order')
-            ->field('id, module, mode, status, shipped_at')
+            ->field('id, module, mode, status, shipped_at, paid_at, pay_id')
             ->where('id', $orderId)
             ->find();
         if (!is_array($order)) {
@@ -346,13 +528,12 @@ class AftersaleService extends BaseService
             return;
         }
 
-        // 售后申请期限与定时任务同口径：自发货时间起算，未发货不受限
-        if (!empty($order['shipped_at'])) {
+        $windowStart = $this->aftersaleWindowStart($order);
+        if ($windowStart > 0) {
             $timeout = (Config::has('param.order_allow_aftersale_time')
                 ? intval(Config::get('param.order_allow_aftersale_time'))
                 : 168) * 3600;
-            $shippedAt = strtotime((string) $order['shipped_at']);
-            if ($shippedAt !== false && $shippedAt + $timeout <= time()) {
+            if ($windowStart + $timeout <= time()) {
                 return;
             }
         }

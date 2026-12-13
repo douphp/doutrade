@@ -8,11 +8,12 @@ import { pageTitle } from '../../utils/page_title.js'
 
 Page({
   data: {
-    favorites_list: {},
+    favorites_list: [],
     page: 1,
     startX: 0,
     startY: 0,
     nomore: false,
+    loadpage: false,
   } as Record<string, any>,
 
   onShow() {
@@ -177,6 +178,8 @@ Page({
   },
 
   douNavigateTo(e: WechatMiniprogram.TouchEvent) {
-    wx.navigateTo({ url: e.currentTarget.dataset.url })
+    const url = e.currentTarget.dataset.url
+    if (!url) return
+    wx.navigateTo({ url })
   },
 })

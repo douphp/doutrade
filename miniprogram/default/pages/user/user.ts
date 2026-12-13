@@ -1,7 +1,7 @@
 // pages/user/user.ts
 import { createStoreBindings } from '../../libs/mobx-miniprogram-bindings/index.js'
 import { authStore, cartStore, commonStore } from '../../stores/index.js'
-import { http } from '../../services/http.js'
+import { currentAuthSession, http } from '../../services/http.js'
 import { route } from '../../utils/route.js'
 import { douMsg } from '../../utils/ui.js'
 import { pageTitle } from '../../utils/page_title.js'
@@ -103,11 +103,25 @@ Page({
     cartStore.refresh()
   },
 
-  userLogout() {
-    wx.clearStorageSync() // 清空缓存，退出登录
+  async userLogout() {
+    const session = currentAuthSession()
+    let revoked = true
+    if (wx.getStorageSync('api_token')) {
+      try {
+        await http.post(route('user.logout'))
+      } catch (err) {
+        revoked = false
+      }
+    }
+    if (session !== currentAuthSession() && wx.getStorageSync('api_token')) return
     authStore.logout()
     cartStore.reset()
-    wx.reLaunch({ url: '/pages/index/index' })
+    const leave = () => wx.reLaunch({ url: '/pages/index/index' })
+    if (revoked) {
+      leave()
+    } else {
+      wx.showModal({ content: '已退出本机，未能确认服务器会话已撤销。', showCancel: false, complete: leave })
+    }
   },
 
   // 下载图片

@@ -38,7 +38,7 @@
          <div class="info"><em>{$lang.user_contact_address}：{$contact.address_full}</em></div>
          <!-- {/if} -->
          <div class="handle">
-          <!-- {if !$contact.is_default} --><a class="action" href="{$contact.url_default}">{$lang.user_contact_is_default_set}</a><!-- {/if} --><a class="action" href="{$contact.url_edit}">{$lang.edit}</a>
+          <!-- {if !$contact.is_default} --><form method="post" action="{$contact.url_default}" style="display:inline"><input type="hidden" name="id" value="{$contact.id}" /><input type="hidden" name="token" value="{$csrf_token}" /><button type="submit" class="action">{$lang.user_contact_is_default_set}</button></form><!-- {/if} --><a class="action" href="{$contact.url_edit}">{$lang.edit}</a>
          </div>
         </div>
         <!-- {/foreach} -->
@@ -157,6 +157,11 @@
           <div class="input-block">
            <script>var id = "{$contact.id}";</script>
            <input type="hidden" name="id" value="{$contact.id}" />
+           <!-- {if $book_selection} -->
+           <input type="hidden" name="book_item_id" value="{$book_selection.id}" />
+           <input type="hidden" name="book_date" value="{$book_selection.date}" />
+           <input type="hidden" name="book_start_time" value="{$book_selection.start_time}" />
+           <!-- {/if} -->
            <input type="hidden" name="token" value="{$token}" />
            <button type="submit" class="btn" :disabled="loading">{$lang.btn_submit}</button>
            <p class="cue" x-show="message" x-text="message"></p>

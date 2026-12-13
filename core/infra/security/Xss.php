@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Core\Infra\Security;
@@ -717,7 +718,7 @@ class Xss
             return '';
         }
         if (function_exists('mb_convert_encoding')) {
-            return mb_convert_encoding('&#' . intval($code) . ';', 'UTF-8', 'HTML-ENTITIES');
+            return mb_decode_numericentity('&#' . intval($code) . ';', array(0x0, 0x10FFFF, 0, 0x1FFFFF), 'UTF-8');
         }
         if ($code < 128) {
             return chr($code);
@@ -736,7 +737,21 @@ class Xss
         // 改进的正则：正确处理引号内的 > 字符
         // 属性值模式："[^"]*"（双引号）|'[^']*'（单引号）|[^\s>]*（无引号）
         $pattern = '/<(\/?)([a-z][a-z0-9]*)((?:\s+(?:[a-z_:][\w:.-]*(?:\s*=\s*(?:"[^"]*"|' . "'[^']*'" . '|[^\s>]*))?|\s+))*)\s*(\/?)>/is';
-        return preg_replace_callback($pattern, array($this, 'processTagCallback'), $html);
+        if (!$this->config['safe']) {
+            return preg_replace_callback($pattern, array($this, 'processTagCallback'), $html);
+        }
+
+        $tags = preg_split($pattern, $html);
+        if ($tags === false || preg_match_all($pattern, $html, $matches, PREG_SET_ORDER) === false) {
+            return htmlspecialchars($html, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        }
+
+        $filtered = str_replace('<', '&lt;', $tags[0]);
+        foreach ($matches as $index => $tag) {
+            $filtered .= $this->processTagCallback($tag) . str_replace('<', '&lt;', $tags[$index + 1]);
+        }
+
+        return $filtered;
     }
 
     /**

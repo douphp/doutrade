@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Front\Service\Order;
@@ -85,7 +86,7 @@ class UserService extends BaseService
             ->where('user_id', $userId)
             ->find();
 
-        if (!$order || $order['status'] !== OrderStatus::PENDING) {
+        if (!$order || !OrderStatus::canCancelUnshipped($order)) {
             return array('ok' => false, 'refund_amount' => 0.0, 'refund_amount_format' => '');
         }
 
@@ -110,7 +111,7 @@ class UserService extends BaseService
             'user',
             (int) $userId,
             '',
-            array(OrderStatus::PENDING)
+            array((string) $order['status'])
         );
 
         if (!$ok) {
@@ -203,7 +204,7 @@ class UserService extends BaseService
 
             $rawStatus = $model->getRawAttribute('status');
             $statusKey = 'order_status_' . $rawStatus;
-            $statusFormat = lang($statusKey);
+            $statusFormat = lang(OrderStatus::awaitsCodReceipt($row) ? 'order_cod_pending_receipt' : $statusKey);
             $isFullRefund = ((string) $rawStatus === OrderStatus::REFUNDED);
             $orderPointView = $orderSvc->pointForView($row['order_point']);
             $rawAddTime = Util::toTimestamp($model->getRawAttribute('created_at'));
@@ -225,6 +226,7 @@ class UserService extends BaseService
                 'order_point' => $orderPointView['point'],
                 'order_point_format' => $orderPointView['point_format'],
                 'status' => $rawStatus,
+                'can_cancel' => OrderStatus::canCancelUnshipped($row),
                 'status_format' => ($row['aftersale_status'] == 2 && $isFullRefund)
                     ? lang('order_aftersale_status_2')
                     : $statusFormat,
@@ -233,6 +235,8 @@ class UserService extends BaseService
                     : OrderStatus::badgeClass($rawStatus),
                 'cashier_url' => $cashierUrl,
                 'if_can_aftersale' => $ifCanAftersale,
+                'whole_cancel' => $ifCanAftersale && method_exists($aftersaleSvc, 'requiresWholeOrderCancellation')
+                    && $aftersaleSvc->requiresWholeOrderCancellation($row),
                 'aftersale_url' => route('aftersale.user.create', array(), array('query' => array('order_sn' => $row['order_sn']))),
                 'pay_time_limit' => $orderSvc ? $orderSvc->payTimeLimit($rawAddTime, true) : '',
                 'created_at' => $row['created_at'],
@@ -304,6 +308,7 @@ class UserService extends BaseService
         $orderRow['order_id'] = (int) $orderRow['id'];
 
         $order = $orderRow;
+        $order['can_cancel'] = OrderStatus::canCancelUnshipped($order);
         $order['pay_name'] = $this->payNameResolver->resolveForOrder(
             isset($order['pay_id']) ? $order['pay_id'] : '',
             (int) $order['order_id']
@@ -355,13 +360,16 @@ class UserService extends BaseService
         $order['order_point_format'] = $orderPointView['point_format'];
         $order['email'] = DB::table('user')->where('id', $order['user_id'])->value('email');
         $order['pay_time_limit'] = $orderSvc ? $orderSvc->payTimeLimit($order['created_at'], true) : '';
+        $order['vip_fulfillment'] = \Dou\Core\Service\Vip\VipService::fulfillment($order);
+        $order['vip_fulfillment_text'] = $order['vip_fulfillment'] !== null
+            ? lang('order_vip_' . $order['vip_fulfillment']) : '';
         $order['created_at'] = date('Y-m-d H:i:s', strtotime($order['created_at']));
 
         $statusKey = 'order_status_' . $order['status'];
         $isFullRefund = ((string) $order['status'] === OrderStatus::REFUNDED);
         $order['status_format'] = ($order['aftersale_status'] == 2 && $isFullRefund)
             ? lang('order_aftersale_status_2')
-            : (lang($statusKey));
+            : lang(OrderStatus::awaitsCodReceipt($order) ? 'order_cod_pending_receipt' : $statusKey);
         $order['status_class'] = ($order['aftersale_status'] == 2 && $isFullRefund)
             ? 'info'
             : OrderStatus::badgeClass($order['status']);
@@ -404,6 +412,9 @@ class UserService extends BaseService
             $cashierUrl = route('order.cashier', array(), array('query' => array('order_sn' => $order['order_sn'])));
         }
         $order['cashier_url'] = $cashierUrl;
+        if ($order['vip_fulfillment'] === 'reorder') {
+            $order['cashier_url'] = '';
+        }
 
         $ifCanAftersale = false;
         $aftersaleSvc = Module::make('aftersale');
@@ -411,6 +422,8 @@ class UserService extends BaseService
             $ifCanAftersale = $aftersaleSvc->ifCanAftersale($order['order_id'], $userId);
         }
         $order['if_can_aftersale'] = $ifCanAftersale;
+        $order['whole_cancel'] = $ifCanAftersale && method_exists($aftersaleSvc, 'requiresWholeOrderCancellation')
+            && $aftersaleSvc->requiresWholeOrderCancellation($orderRow);
 
         $order['coupon'] = false;
         $order['coupons'] = array();

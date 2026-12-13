@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Core\Service\Order;
@@ -67,9 +68,10 @@ class OrderCartQuery extends BaseService
      * 清理失效行由 clearInvalidCartItems() 显式完成。
      *
      * @param int $user_id 显式入参；<=0 返回空购物车
+     * @param bool $throwOnError 写入操作是否需要区分读取失败与空购物车
      * @return array|bool 购物车结构数组；购物车为空返回 false
      */
-    public function getCart($user_id = 0)
+    public function getCart($user_id = 0, $throwOnError = false)
     {
         $this->stockCache = array();
 
@@ -147,6 +149,9 @@ class OrderCartQuery extends BaseService
 
             return $cart;
         } catch (\Exception $e) {
+            if ($throwOnError) {
+                throw $e;
+            }
             $this->logError('get_cart error: ' . $e->getMessage(), array(
                 'user_id' => $user_id,
                 'trace' => $e->getTraceAsString(),
@@ -867,7 +872,7 @@ class OrderCartQuery extends BaseService
      * 清空失效购物车行（不触碰有效行）。
      *
      * @param int $user_id
-     * @return int 删除行数
+     * @return int|false 删除行数，失败返回 false
      */
     public function clearInvalidCartItems($user_id)
     {
@@ -876,7 +881,7 @@ class OrderCartQuery extends BaseService
             return 0;
         }
 
-        $cart = $this->getCart($user_id);
+        $cart = $this->getCart($user_id, true);
         if (!is_array($cart) || empty($cart['invalid_list'])) {
             return 0;
         }
@@ -895,7 +900,7 @@ class OrderCartQuery extends BaseService
             ->whereIn('id', $ids)
             ->delete();
 
-        return $deleted === false ? 0 : count($ids);
+        return $deleted;
     }
 
     /**

@@ -786,41 +786,6 @@ $(function () {
     }
   });
 
-  // 文本复制
-  $(".copytext").on("click", function () {
-    const $el = $(this);
-    // 优先使用 data-text，如果没有则使用元素的文本内容
-    let text = $el.data("text") || $el.text().trim();
-    if (!text) return;
-
-    // 复制文本
-    const $temp = $("<textarea>");
-    $("body").append($temp);
-    $temp.val(text).select();
-    document.execCommand("copy");
-    $temp.remove();
-
-    // 移除已有的提示（防重复）
-    $el.find(".hint").remove();
-
-    // 创建新提示
-    const $hint = $('<i class="hint">' + lang('copy_success', '复制成功！') + '</i>');
-    $el.append($hint);
-
-    // 触发淡入（下一帧加 .show）
-    setTimeout(() => {
-      $hint.addClass("show");
-    }, 10); // 微小延迟确保 transition 生效
-
-    // 1秒后开始淡出，再过0.2秒彻底移除
-    setTimeout(() => {
-      $hint.removeClass("show");
-      setTimeout(() => {
-        $hint.remove();
-      }, 200); // 等待淡出动画完成
-    }, 1000);
-  });
-
   // textarea 自动高度
   $.fn.autoTextarea = function () {
     this.each(function () {
@@ -1741,169 +1706,6 @@ function boxClass(target_a, text_a, target_b, text_b) {
 
 /**
  +----------------------------------------------------------
- * 大文件上传
- +----------------------------------------------------------
- */
-function fileBig(type, target, module, item_id, editor = "ueditor", draft_token = "") {
-  // 初始化
-  var itemId = "#" + target + "BigFile";
-
-  var fileId = document.querySelector(itemId + " .field");
-  var percentId = $(itemId + " .percent");
-  var progressId = $(itemId + " .progress");
-  var linkId = $(itemId + " .link");
-  var sqlLinkUrl = $(itemId + " .link").val();
-
-  //---------------------------
-  var file = null;
-  var fileMd5Value = "";
-  // 分片总数
-  var total_blob_num;
-  // 进程队列
-  var courseQueue = [];
-  // 分片队列
-  var burstQueue = [];
-  // 进度队列
-  var progressQueue = [];
-
-  var courseTimer = 0;
-  var progressTimer = 0;
-
-  //如果文件大，md5值生成较慢  md5值生成后才能上传处理，自己优化下吧
-  browserMD5File(fileId.files[0].slice(0, 1000), function (err, md5) {
-    fileMd5Value = md5; //如果需要刷新后也能断点，可利用cookie记录，自行完善
-  });
-
-  // 验证文件格式
-  var check_ext = "";
-  $.ajax({
-    type: "POST",
-    url: route("admin.file.bigfile", {}, { query: { act: "ext" } }),
-    data: { check_filename: fileId.files[0]["name"], token: $("#dou-post-form input[name=token]").val() || "" },
-    dataType: "html",
-    async: false,
-    success: function (html) {
-      if (html) {
-        alert(html);
-      } else {
-        check_ext = true;
-      }
-    },
-  });
-
-  if (check_ext) {
-    // 执行上传操作
-    restartUpload();
-
-    var step = 1024 * 1024 * 1.8; // 分卷大小1.8M
-    file = fileId.files[0];
-    total_blob_num = Math.ceil(file.size / step);
-
-    var start = 0;
-    var end = start + step;
-    for (var blob_num = 1; blob_num <= total_blob_num; blob_num++) {
-      burstQueue.push({
-        id: blob_num,
-        start: start,
-        end: end,
-      });
-      start = end;
-      end = start + step;
-    }
-
-    // 启动上传队列
-    courseTimer = setInterval(sendFile, 10);
-    // 启动进程监控器
-    progressTimer = setInterval(progressChecker, 1000);
-
-    function restartUpload() {
-      clearInterval(courseTimer);
-      clearInterval(progressTimer);
-      burstQueue = [];
-      courseQueue = [];
-      progressQueue = [];
-
-      var progress = 0 + "%";
-      progressId.css("width", progress);
-      percentId.html(progress);
-    }
-
-    function progressChecker() {
-      var finishNum = progressQueue.length;
-      var progress = Math.min(100, (finishNum / total_blob_num) * 100).toFixed(0) + "%";
-      console.log("progress-----" + progress);
-      progressId.css("width", progress);
-      percentId.html(progress);
-      if (progressQueue.length === total_blob_num) {
-        clearInterval(progressTimer);
-        clearInterval(courseTimer);
-      }
-    }
-
-    // 发送文件
-    function sendFile() {
-      // 如果队列满负荷运载，则不再起队列
-      if (courseQueue.length >= 20) {
-        return;
-      }
-
-      // 如果分片已经被分配完了，终止定时器
-      if (burstQueue.length === 0) {
-        return;
-      }
-
-      // 否则加入进程列表
-      var burst = burstQueue.shift();
-      courseQueue.push(1);
-
-      var file_blob = file.slice(burst.start, burst.end);
-      var form_data = new FormData();
-      form_data.append("file", file_blob); // 创建name为file的文件域
-      form_data.append("blob_num", burst.id);
-      form_data.append("total_blob_num", total_blob_num);
-      form_data.append("file_md5_value", fileMd5Value);
-      form_data.append("file_name", file.name);
-      form_data.append("sql_link_url", sqlLinkUrl);
-      form_data.append("token", $("#dou-post-form input[name=token]").val() || "");
-
-      var xhr = new XMLHttpRequest();
-      xhr.open("POST", route("admin.file.bigfile", {}, { query: { module: module, type: type, item_id: item_id, target: target, draft_token: draft_token } }), false);
-
-      xhr.onreadystatechange = function () {
-        if (xhr.readyState === 4 && xhr.status === 200) {
-          courseQueue.shift();
-          progressQueue.push(1);
-        }
-      };
-
-      xhr.send(form_data);
-
-      // 回调
-      var data = JSON.parse(xhr.responseText);
-
-      if (data.wrong) {
-        alert(data.wrong);
-      }
-
-      // 如果是添加详情图片则插入到编辑器
-      if (type == "content") {
-        if (editor == "vditor") {
-          douEditor[target].insertValue(data.html);
-        } else {
-          douEditor[target].execCommand("insertHtml", data.html);
-        }
-      } else {
-        linkId.val(data.file_path);
-      }
-    }
-  }
-
-  // 每次执行后要清空文件域
-  fileId.value = "";
-}
-
-/**
- +----------------------------------------------------------
  * Tab 组件（Bootstrap data-api 风格）
  * 触发器标记 data-dou-toggle="tab"，目标用 href="#id" 或 data-dou-target="#id" 显式配对，
  * 容器标记 data-dou-tab，导航条 .tab-nav/.tab-pills，激活态落在 .nav-link，
@@ -2499,9 +2301,11 @@ $(document).on("click", '[data-dou-toggle="radio"]', function (e) {
         option =
           '<script id="' +
           popupEditorId +
-          '" name="value" type="text/plain" class="editor-class">' +
-          data.value +
-          '</script><script type="text/javascript">initEditor(\'' +
+          '" name="value" type="text/plain" class="editor-class"></script><textarea hidden id="' +
+          popupEditorId +
+          'Initial">' +
+          escapeHtml(data.value) +
+          '</textarea><script type="text/javascript">initEditor(\'' +
           popupEditorId +
           "', '200')</script>";
       }
@@ -2522,7 +2326,7 @@ $(document).on("click", '[data-dou-toggle="radio"]', function (e) {
           : "") +
         '<div id="' +
         popupEditorId +
-        'File" class="editor-btn" data-file-type="content" data-file-prefix="' +
+        'File" class="editor-btn" data-file-type="content" data-file-target="' +
         popupEditorId +
         '" data-file-module="' +
         ctx.module +
@@ -2537,19 +2341,23 @@ $(document).on("click", '[data-dou-toggle="radio"]', function (e) {
         '"><span class="btn-file" data-file-pick>' +
         lang("file_insert_image") +
         '</span><span class="file-status" style="display:none"><img src="images/loader.gif" alt="uploading"/></span></div>' +
-        '<div id="' +
+        '<div class="editor-btn" data-file-type="content" data-file-target="' +
         popupEditorId +
-        'BigFile" class="editor-btn" onChange="fileBig(\'content\', \'' +
-        popupEditorId +
-        "', '" +
-        ctx.module +
-        "', '" +
-        ctx.itemId +
-        "', '" +
+        '" data-file-module="' +
+        escapeHtml(ctx.module) +
+        '" data-file-item-id="' +
+        escapeHtml(ctx.itemId) +
+        '" data-file-draft-token="' +
+        escapeHtml(ctx.draftToken || "") +
+        '" data-file-language-pack="' +
+        escapeHtml(ctx.languagePack || "") +
+        '" data-file-editor="' +
         cur_editor +
-        '\');"><input type="file" class="field"><span class="btn-file">' +
+        '" data-file-chunk-bytes="' +
+        window.dou_attachment_chunk_bytes +
+        '"><span class="btn-file" data-file-pick>' +
         lang("file_insert_media") +
-        '<em class="percent"></em></span></div>' +
+        '</span><span class="file-status" style="display:none"><img src="images/loader.gif" alt="uploading"/></span><ul data-file-role="errors"></ul></div>' +
         "</div></div>" +
         '<div class="editor-bar-right">' +
         '<span class="editor-text"><label><input name="content_remote_image_local" type="checkbox"> ' +
@@ -2742,6 +2550,9 @@ $(document).on("click", '[data-dou-toggle="radio"]', function (e) {
       type: "POST",
       data: {},
       dataType: "json",
+      beforeSubmit: function () {
+        return !window.douFileUploader || window.douFileUploader.allowSubmit($form[0]);
+      },
       success: function (resp) {
         if (resp && resp.id) {
           $("#" + resp.id).addClass("cur");
@@ -3340,14 +3151,15 @@ $(document).on("click", '[data-dou-toggle="radio"]', function (e) {
           "<script type=\"text/javascript\">initEditor('" + editorId + "')</script></div>";
       } else {
         editorHtml =
-          '<script id="' + editorId + '" type="text/plain" class="editor-class">' + editorValue + "</script>" +
+          '<script id="' + editorId + '" type="text/plain" class="editor-class"></script>' +
+          '<textarea hidden id="' + editorId + 'Initial">' + escapeHtml(editorValue) + "</textarea>" +
           "<script type=\"text/javascript\">initEditor('" + editorId + "', '200')</script>";
       }
       var editorToolbar =
         '<div class="editor-bar"><div class="editor-bar-left">' +
         '<div id="' + editorId + 'File" class="editor-btn"' +
         ' data-file-type="content"' +
-        ' data-file-prefix="' + editorId + '"' +
+        ' data-file-target="' + editorId + '"' +
         ' data-file-module="' + escapeHtml(editorModule) + '"' +
         ' data-file-item-id="' + escapeHtml(editorItemId) + '"' +
         ' data-file-draft-token="' + escapeHtml(editorDraftToken) + '"' +
@@ -3754,250 +3566,6 @@ $(document).on("click", '[data-dou-toggle="radio"]', function (e) {
     show: show,
     hide: hide,
     close: close,
-  };
-})(window, jQuery);
-
-/**
- * 通用气泡提示（douPopover）：参考 Bootstrap Popover 的轻量实现。
- *
- * 声明式：
- *   <i data-dou-toggle="popover" data-title="标题" data-content="说明"
- *      data-placement="top|right|bottom|left" data-html="1"></i>
- * 编程式：
- *   douPopover.show($trigger, {title, content, placement, html});
- *   douPopover.hide() / toggle($trigger, options) / destroy()
- *
- * 单例浮层挂 body + fixed 定位，同一时间只显示一个；点击外部、Esc、滚动或缩放时收起。
- */
-(function (global, $) {
-  "use strict";
-
-  var GAP = 8; // 气泡与触发元素的间距
-  var EDGE = 8; // 与视口边缘的最小安全距离
-  var ARROW = 8; // 箭头尺寸，需与 common.css 的 .dou-popover-arrow 保持一致
-  var placements = ["top", "right", "bottom", "left"];
-  var flips = { top: "bottom", bottom: "top", left: "right", right: "left" };
-
-  var $popover = null;
-  var $title = null;
-  var $content = null;
-  var $arrow = null;
-  var currentTrigger = null;
-
-  function ensure() {
-    if ($popover) {
-      return $popover;
-    }
-    $popover = $(
-      '<div class="dou-popover" id="dou-popover" role="tooltip">' +
-        '<div class="dou-popover-arrow"></div>' +
-        '<div class="dou-popover-title"></div>' +
-        '<div class="dou-popover-content"></div>' +
-        "</div>"
-    );
-    $title = $popover.find(".dou-popover-title");
-    $content = $popover.find(".dou-popover-content");
-    $arrow = $popover.find(".dou-popover-arrow");
-    $popover.appendTo(document.body);
-    return $popover;
-  }
-
-  // 声明式触发器的取值；data-html="1" 时正文按 HTML 渲染
-  function readOptions($trigger) {
-    var placement = $trigger.attr("data-placement") || "top";
-    if ($.inArray(placement, placements) === -1) {
-      placement = "top";
-    }
-    return {
-      title: $trigger.attr("data-title") || "",
-      content: $trigger.attr("data-content") || "",
-      placement: placement,
-      html: $trigger.attr("data-html") === "1",
-    };
-  }
-
-  function viewport() {
-    return {
-      w: window.innerWidth || document.documentElement.clientWidth,
-      h: window.innerHeight || document.documentElement.clientHeight,
-    };
-  }
-
-  function clamp(value, min, max) {
-    if (max < min) {
-      return min;
-    }
-    return Math.min(Math.max(value, min), max);
-  }
-
-  // 按方向计算左上角坐标（触发元素取 getBoundingClientRect，与 fixed 同属视口坐标系）
-  function measure(rect, size, placement) {
-    var top;
-    var left;
-    if (placement === "top") {
-      top = rect.top - size.h - GAP;
-      left = rect.left + rect.width / 2 - size.w / 2;
-    } else if (placement === "bottom") {
-      top = rect.bottom + GAP;
-      left = rect.left + rect.width / 2 - size.w / 2;
-    } else if (placement === "left") {
-      top = rect.top + rect.height / 2 - size.h / 2;
-      left = rect.left - size.w - GAP;
-    } else {
-      top = rect.top + rect.height / 2 - size.h / 2;
-      left = rect.right + GAP;
-    }
-    return { top: top, left: left };
-  }
-
-  // 主轴溢出则翻到对侧；翻转后仍溢出交给 clamp 夹紧
-  function resolvePlacement(rect, size, placement, vp) {
-    var pos = measure(rect, size, placement);
-    var overflowMain =
-      (placement === "top" && pos.top < EDGE) ||
-      (placement === "bottom" && pos.top + size.h > vp.h - EDGE) ||
-      (placement === "left" && pos.left < EDGE) ||
-      (placement === "right" && pos.left + size.w > vp.w - EDGE);
-
-    if (overflowMain) {
-      placement = flips[placement];
-      pos = measure(rect, size, placement);
-    }
-    return { placement: placement, top: pos.top, left: pos.left };
-  }
-
-  function position($trigger, placement) {
-    var rect = $trigger[0].getBoundingClientRect();
-    var size = { w: $popover.outerWidth(), h: $popover.outerHeight() };
-    var vp = viewport();
-    var resolved = resolvePlacement(rect, size, placement, vp);
-
-    var top = clamp(resolved.top, EDGE, vp.h - size.h - EDGE);
-    var left = clamp(resolved.left, EDGE, vp.w - size.w - EDGE);
-    $popover.css({ top: top + "px", left: left + "px" });
-    $popover
-      .removeClass("dou-popover-top dou-popover-right dou-popover-bottom dou-popover-left")
-      .addClass("dou-popover-" + resolved.placement);
-
-    // 箭头对准触发元素中心；只设置主轴上的偏移，另一轴交给 direction 类定位
-    if (resolved.placement === "top" || resolved.placement === "bottom") {
-      var ax = clamp(rect.left + rect.width / 2 - left - ARROW / 2, 10, size.w - ARROW - 10);
-      $arrow.css({ left: ax + "px", top: "", bottom: "" });
-    } else {
-      var ay = clamp(rect.top + rect.height / 2 - top - ARROW / 2, 10, size.h - ARROW - 10);
-      $arrow.css({ top: ay + "px", left: "", right: "" });
-    }
-  }
-
-  function show($trigger, options) {
-    if (!$trigger || !$trigger.length) {
-      return;
-    }
-    ensure();
-
-    var opts = options || readOptions($trigger);
-    if (!opts.content) {
-      hide();
-      return;
-    }
-
-    if (currentTrigger && currentTrigger[0] !== $trigger[0]) {
-      currentTrigger.removeAttr("aria-describedby");
-    }
-    currentTrigger = $trigger;
-
-    $title.text(opts.title || "").toggle(!!opts.title);
-    if (opts.html) {
-      $content.html(opts.content);
-    } else {
-      $content.text(opts.content);
-    }
-
-    // 先显示再测量，否则 display:none 时取到的宽高为 0
-    $popover.addClass("is-open");
-    $trigger.attr("aria-describedby", "dou-popover");
-    position($trigger, opts.placement || "top");
-  }
-
-  function hide() {
-    if (currentTrigger) {
-      currentTrigger.removeAttr("aria-describedby");
-      currentTrigger = null;
-    }
-    if ($popover) {
-      $popover.removeClass("is-open");
-    }
-  }
-
-  function toggle($trigger, options) {
-    if (
-      currentTrigger &&
-      $trigger &&
-      currentTrigger[0] === $trigger[0] &&
-      $popover &&
-      $popover.hasClass("is-open")
-    ) {
-      hide();
-      return;
-    }
-    show($trigger, options);
-  }
-
-  function destroy() {
-    hide();
-    if ($popover) {
-      $popover.remove();
-      $popover = null;
-      $title = null;
-      $content = null;
-      $arrow = null;
-    }
-  }
-
-  // 声明式：点击触发器开合
-  $(document).on("click", '[data-dou-toggle="popover"]', function (e) {
-    e.preventDefault();
-    toggle($(this));
-  });
-
-  // 点击浮层与触发器之外的区域收起；触发器自身的点击已由上面的委托处理过
-  $(document).on("click", function (e) {
-    if (!currentTrigger) {
-      return;
-    }
-    var target = e.target;
-    if ($popover && ($popover[0] === target || $.contains($popover[0], target))) {
-      return;
-    }
-    if (currentTrigger[0] === target || $.contains(currentTrigger[0], target)) {
-      return;
-    }
-    hide();
-  });
-
-  $(document).on("keydown", function (e) {
-    if (e.key === "Escape" || e.keyCode === 27) {
-      hide();
-    }
-  });
-
-  // 滚动（含内部滚动容器，用捕获阶段）与缩放会改变锚点位置，直接收起避免错位
-  document.addEventListener(
-    "scroll",
-    function () {
-      hide();
-    },
-    true
-  );
-  $(window).on("resize", function () {
-    hide();
-  });
-
-  global.douPopover = {
-    show: show,
-    hide: hide,
-    toggle: toggle,
-    destroy: destroy,
   };
 })(window, jQuery);
 

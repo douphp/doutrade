@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Core\Service\Audit;
@@ -95,9 +96,10 @@ class AuditService extends BaseService
      * @param string $operatorType 操作者类型 admin/user/work
      * @param int $operatorId 操作者 ID
      * @param string|null $ip null 时回退到构造注入的 $requestIp
+     * @param array $stats 处罚统计快照
      * @return bool
      */
-    public function writeBookLog($bookId, $action, $beforeStatus, $afterStatus, $remark = '', $operatorType = 'admin', $operatorId = 0, $ip = null)
+    public function writeBookLog($bookId, $action, $beforeStatus, $afterStatus, $remark = '', $operatorType = 'admin', $operatorId = 0, $ip = null, array $stats = array())
     {
         $bookId = intval($bookId);
         $beforeStatus = intval($beforeStatus);
@@ -109,7 +111,7 @@ class AuditService extends BaseService
             return false;
         }
 
-        return DB::table('book_log')->data(array(
+        return DB::table('book_log')->data(array_merge(array(
             'book_id' => $bookId,
             'operator_type' => $operatorType,
             'operator_id' => $operatorId,
@@ -119,7 +121,7 @@ class AuditService extends BaseService
             'remark' => $remark,
             'ip' => $ip,
             'created_at' => date('Y-m-d H:i:s'),
-        ))->insert() !== false;
+        ), $stats))->insert() !== false;
     }
 
     /**
@@ -139,10 +141,11 @@ class AuditService extends BaseService
      * @param string $details 业务对象或 AdminLogDetail 字典枚举标签
      * @param string $module 路由模块短名；空串时调用期取 Request::routeModule()
      * @param string|null $ip null 时回退到构造注入的 $requestIp
-     * @return void
+     * @param string|null $actorUsername 操作时的用户名，未传时按管理员 ID 查询
+     * @return bool 是否写入成功
      * @throws InvalidArgumentException 当 $action 不是非空字符串
      */
-    public function writeAdminLog($adminId, $action, $result = 0, $details = '', $module = '', $ip = null)
+    public function writeAdminLog($adminId, $action, $result = 0, $details = '', $module = '', $ip = null, $actorUsername = null)
     {
         if (!is_string($action) || $action === '') {
             throw new InvalidArgumentException(
@@ -165,14 +168,19 @@ class AuditService extends BaseService
 
         $ip = $ip === null ? $this->requestIp : (string) $ip;
 
-        DB::table('admin_log')->insert(array(
+        if ($actorUsername === null && $adminId > 0) {
+            $actorUsername = DB::table('admin')->where('id', $adminId)->value('username');
+        }
+
+        return DB::table('admin_log')->insert(array(
             'admin_id' => $adminId,
+            'actor_username' => $actorUsername ?: null,
             'action' => $action,
             'module' => $module,
             'ip' => $ip,
             'created_at' => date('Y-m-d H:i:s'),
             'result' => $result ? 1 : 0,
             'details' => $details,
-        ));
+        )) !== false;
     }
 }

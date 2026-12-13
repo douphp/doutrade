@@ -3,18 +3,22 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Admin\Middleware;
 
 use Dou\Core\Foundation\Exception\DomainException;
+use Dou\Core\Foundation\Configuration\Config;
+use Dou\Core\Infra\Security\ThrottleStore;
+use Dou\Core\Web\Http\ApiResponse;
 use Dou\Core\Foundation\Middleware\AbstractCsrfMiddleware;
 
 if (!defined('IN_DOUCO')) {
@@ -27,7 +31,7 @@ if (!defined('IN_DOUCO')) {
  * 后台令牌模型统一：登录成功后下发共享静态令牌 static_admin，各表单页 `csrf()->token()` 渲染、
  * 提交时由本中间件自动校验，无需控制器再写 checkToken。
  *
- * 完全豁免 csrf 的路由（`login/post` 登录提交、`cloud/install_step` 安装 JSON API）由路由级
+ * 完全豁免 csrf 的路由（`cloud/install_step` 安装 JSON API）由路由级
  * `->withoutMiddleware(['csrf'])` 声明式豁免，不在本中间件内硬编码名单。
  *
  * 例外令牌：
@@ -40,6 +44,29 @@ if (!defined('IN_DOUCO')) {
  */
 class CsrfMiddleware extends AbstractCsrfMiddleware
 {
+    /**
+     * 登录提交按来源限流，校验失败的提交也计入配额。
+     *
+     * @param callable $next 下一个中间件
+     * @return mixed
+     */
+    public function handle($next)
+    {
+        $request = request();
+        if ($request->routeModule() === 'login' && $request->routeAction() === 'post') {
+            $store = new ThrottleStore(Config::get('security.throttle.store'));
+            $key = 'admin-login:' . $request->ip();
+            if (!$store->attempt($key, 60, 600)) {
+                $response = message()->respond(lang('login_rate_limited'), route('admin.login'), 'out');
+                $response->setStatusCode(429);
+                $response->setHeader('Retry-After', (string) max(1, $store->availableIn($key)));
+                return $response;
+            }
+        }
+
+        return parent::handle($next);
+    }
+
     /**
      * @param string $module
      * @param string $action
@@ -82,6 +109,11 @@ class CsrfMiddleware extends AbstractCsrfMiddleware
      */
     protected function reject()
     {
-        throw new DomainException(lang('csrf_page_expired', lang('illegal')), route('admin.index'));
+        $message = lang('csrf_page_expired', lang('illegal'));
+        if (request()->wantsJson()) {
+            ApiResponse::throwError('CSRF_EXPIRED', $message, array(), 419);
+        }
+        $back = request()->routeModule() === 'login' ? 'admin.login' : 'admin.index';
+        throw new DomainException($message, route($back));
     }
 }

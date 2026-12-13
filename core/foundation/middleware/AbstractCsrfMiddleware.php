@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Core\Foundation\Middleware;
@@ -98,10 +99,8 @@ abstract class AbstractCsrfMiddleware implements MiddlewareInterface
         $id = (string) $this->tokenIdFor($module, $action, $sub, $candidates);
         $token = (string) $request->csrfToken();
 
-        // AJAX 走 check()：仅校验存在不消费一次性令牌（dou.js dual-POST 预检阶段，紧接的
-        // 原生 submit 仍需用同一令牌）。非 AJAX 走 verify()：校验+消费（防重放）。
-        // 静态令牌（static_ 前缀）verify() 本就不删除，对它来说 check() 与 verify() 等价。
-        $ok = $request->isAjax()
+        $deferred = $this->consumeAfterSuccess() && csrf()->isOneTime($id);
+        $ok = $deferred || $request->isAjax()
             ? csrf()->check($token, $id)
             : csrf()->verify($token, $id);
 
@@ -112,7 +111,50 @@ abstract class AbstractCsrfMiddleware implements MiddlewareInterface
             return null;
         }
 
-        return $next();
+        if (!$deferred) {
+            return $next();
+        }
+
+        try {
+            $response = $next();
+        } catch (\Dou\Core\Web\Http\HttpResponseException $e) {
+            $this->consumeSuccessfulResponse($e->getResponse(), $token, $id);
+            throw $e;
+        }
+        $this->consumeSuccessfulResponse($response, $token, $id);
+        return $response;
+    }
+
+    /**
+     * 是否在提交成功后消费一次性令牌。
+     *
+     * @return bool 是否延后消费
+     */
+    protected function consumeAfterSuccess()
+    {
+        return false;
+    }
+
+    /**
+     * 仅在操作成功时消费本次表单令牌。
+     *
+     * @param mixed $response 下游响应
+     * @param string $token 表单令牌
+     * @param string $id 表单标记
+     * @return void
+     */
+    private function consumeSuccessfulResponse($response, $token, $id)
+    {
+        if ($response instanceof \Dou\Core\Web\Http\Response && $response->getStatusCode() >= 400) {
+            return;
+        }
+        if ($response instanceof \Dou\Core\Web\Http\JsonResponse) {
+            $payload = json_decode($response->getContent(), true);
+            if (is_array($payload) && isset($payload['code']) && $payload['code'] !== 'OK') {
+                return;
+            }
+        }
+        csrf()->verify($token, $id);
     }
 
     /**

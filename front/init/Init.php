@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Front\Init;
@@ -17,7 +18,6 @@ namespace Dou\Front\Init;
 use Dou\Core\Bootstrap\SiteBootstrap;
 use Dou\Core\Bootstrap\SystemBootstrap;
 use Dou\Core\Facade\DB;
-use Dou\Core\Facade\Portal;
 use Dou\Core\Foundation\Auth\GuestGuard;
 use Dou\Core\Foundation\Configuration\Config;
 use Dou\Core\Foundation\Container\Container;
@@ -46,6 +46,7 @@ use Dou\Front\Model\Page\Page;
 use Dou\Front\Service\Nav\NavigationBuilder;
 use Dou\Front\Service\Seo\BreadcrumbBuilder;
 use Dou\Front\Service\Seo\SchemaService;
+use Dou\Front\Service\Seo\SeoResolver;
 
 if (!defined('IN_DOUCO')) {
     die('Hacking attempt');
@@ -80,7 +81,6 @@ class Init
         $this->setupViewEngine();
         $this->loadLanguageAndModules();
         $this->assignCommonViewVars();
-        $this->checkSiteClosed();
 
         ob_start();
 
@@ -271,7 +271,7 @@ class Init
         $container->instance(BreadcrumbBuilder::class, $breadcrumbBuilder);
         $container->instance(FrontMessageResponder::class, $messageResponder);
         $container->instance(\Dou\Core\Contract\MessageResponderInterface::class, $messageResponder);
-        $container->instance(\Dou\Front\Service\Seo\SeoResolver::class, new \Dou\Front\Service\Seo\SeoResolver());
+        $container->instance(SeoResolver::class, new SeoResolver());
         $container->instance(\Dou\Front\Service\Sort\ListSortOptionBuilder::class, new \Dou\Front\Service\Sort\ListSortOptionBuilder());
     }
 
@@ -349,12 +349,13 @@ class Init
 
             // data 已是系统核心模块：整张 dict 无条件注入 $data；
             // 同步以旧变量名 fragment 注入（补 mark 键），兼容存量主题 {$fragment.xxx} 标签。
-            $dataResult = data()->get();
+            $dataService = data();
+            $dataResult = $dataService->get();
             $engine->assign('data', $dataResult);
             $engine->assign('fragment', self::withLegacyFragmentMark($dataResult));
 
             // 兼容存量主题 {$box_list.xxx} 标签：由 data 分组行（box 已并入 index 组）组装旧 box 结构。
-            $engine->assign('box_list', self::legacyBoxList());
+            $engine->assign('box_list', $dataService->legacyBoxList());
 
             // 表单定义（slug 索引，表单 meta 与字段平铺同层）：模板直接 {$form.quote.contact.name}。
             // 受 features.form 门控，未装模块时注入空数组，保证 {$form.xxx} 始终可枚举。
@@ -489,46 +490,6 @@ class Init
         return $data;
     }
 
-    /**
-     * 兼容旧 box 模板标签：组装 $box_list 全量集合（数字 + slug 双 key）。
-     *
-     * box 模块已退役：数据升级时并入 data 的 index 分组（与 fragment 同组，不再单独占组名）。
-     * 旧标签按分类标识取值，而 Portal::boxList() 由父行自身的分组/关联项推导子行，与组名无关，
-     * 故此处取本主题全部 is_class=1 分组行作为 slug 列表——同时覆盖历史已按 box 分组入库的站点
-     * 与仅经旧 transform 手工导入的站点。
-     *
-     * @return array
-     */
-    private static function legacyBoxList()
-    {
-        $theme = (string) Config::get('site.site_theme', '');
-
-        $parents = DB::table('data')
-            ->where('theme', $theme)
-            ->where('is_class', 1)
-            ->order('sort ASC, id ASC')
-            ->select();
-        if (!is_array($parents)) {
-            $parents = array();
-        }
-
-        $list = array();
-        foreach ($parents as $parent) {
-            if (!is_array($parent)) {
-                continue;
-            }
-            $slug = isset($parent['code']) ? (string) $parent['code'] : '';
-            if ($slug === '') {
-                continue;
-            }
-            $rows = Portal::boxList($slug);
-            $list[] = $rows;
-            $list[$slug] = $rows;
-        }
-
-        return $list;
-    }
-
     // -----------------------------------------------------------------------
     // 视图引擎专属初始化（仅前台 boot）
     // -----------------------------------------------------------------------
@@ -603,6 +564,12 @@ class Init
         $features['box'] = true;
         $features['fragment'] = true;
         $engine->assign('features', $features);
+        // 右侧客服挂件与 /chat 同源：都对应默认应用，没有启用中的默认应用时入口视为停用（模板不输出挂件）
+        $chatWidgetVisible = false;
+        if (!empty($features['chat']) && !empty($site['show_customer'])) {
+            $chatWidgetVisible = DB::table('chat')->where('status', 1)->where('is_default', 1)->exists();
+        }
+        $engine->assign('chat_widget_visible', $chatWidgetVisible);
         $engine->assign('link_list', class_exists(Link::class) ? Link::linkList() : array());
         $engine->assign('lang_menu', $langMenu);
         $engine->assign('generator', 'DouPHP v2.0');
@@ -614,6 +581,11 @@ class Init
         $engine->assign('route_action', '');
         // 全站 head 自定义代码默认值；详情页等控制器可再 assign 覆盖（如叠加 schema）
         $engine->assign('code_head', Config::get('site.code_head', ''));
+        // 全站 head 元信息默认值；详情页可按需覆盖 og_type / og_image / robots
+        $engine->assign('canonical', Container::getInstance()->make(SeoResolver::class)->canonical());
+        $engine->assign('og_type', 'website');
+        $engine->assign('og_image', '');
+        $engine->assign('robots', '');
         // common_header 购物车角标：未安装 order 模块或未登录为 0；与 order_cart 行数量汇总一致（角标用件数）
         $cartTotal = 0;
         if (Config::get('features.order', false)) {

@@ -86,23 +86,17 @@ Page({
 
   updateNumber(id: number | string, action: string, number?: number) {
     const that = this
-    // 同一行连续改数量时只接受最后一次响应，避免旧响应覆盖新值
-    that.updateSeq = that.updateSeq || {}
-    const seq = (that.updateSeq[id] || 0) + 1
-    that.updateSeq[id] = seq
-
-    authStore.ensureLogin().then(function (ok) {
+    // 按操作顺序发送数量修改，同时保住行数量和整车合计。
+    const previous: Promise<void> = that.cartUpdates || Promise.resolve()
+    that.cartUpdates = previous.then(() => authStore.ensureLogin()).then(function (ok) {
       if (!ok) return
-      http
+      return http
         .put(route('order.cart.update', { id }), {
           action,
           id,
           item_number: action === 'input' ? number : '',
         })
         .then(function (data) {
-          if (that.updateSeq[id] !== seq) {
-            return
-          }
           if (!data || typeof data.item_number !== 'number') {
             that.loadData()
             return
@@ -134,13 +128,9 @@ Page({
             douMsg(data.msg)
           }
         })
-        .catch(function (err) {
-          if (that.updateSeq[id] !== seq) {
-            return
-          }
-          douMsg(err.message || 'request_failed')
-          that.loadData()
-        })
+    }).catch(function (err) {
+      douMsg(err.message || 'request_failed')
+      that.loadData()
     })
   },
 

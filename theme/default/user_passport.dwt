@@ -40,7 +40,7 @@
         <div class="form-item">
          <div class="input-block">
           <input type="text" name="verification" class="input" placeholder="{$lang.please_input}{$lang.captcha}" autocomplete="off" />
-          <input type="button" value="{$lang.verification_get}" id="btnCaptcha" class="btn-captcha" onclick="sendCaptcha('sms', 'shouji', '{$captcha_token}')">
+          <input type="button" value="{$lang.verification_get}" id="btnCaptcha" class="btn-captcha" onclick="sendCaptcha('sms', 'shouji', '{$captcha_token}', 'no_allow_phone_exist', 'register')">
           <i>*</i>
           <p class="cue" x-show="hasError('verification')" x-text="errorOf('verification')"></p>
          </div>
@@ -48,7 +48,7 @@
         {/if}
         <!-- {else} -->
         <div class="form-item">
-         <div class="form-label">{$lang.user_email}<i>*</i></div>
+         <div class="form-label">{$lang.user_email}</div>
          <div class="input-block">
           <input name="email" id="youxiang" type="text" class="input" value="{$post.email}" size="36" />
           <p class="cue" x-show="hasError('email')" x-text="errorOf('email')"></p>
@@ -58,22 +58,21 @@
         <div class="form-item">
          <div class="input-block">
           <input type="text" name="verification" class="input" placeholder="{$lang.please_input}{$lang.captcha}" autocomplete="off" />
-          <input type="button" value="{$lang.verification_get}" id="btnCaptcha" class="btn-captcha" onclick="sendCaptcha('email', 'youxiang', '{$captcha_token}')">
-          <i>*</i>
+          <input type="button" value="{$lang.verification_get}" id="btnCaptcha" class="btn-captcha" onclick="sendCaptcha('email', 'youxiang', '{$captcha_token}', 'no_allow_phone_exist', 'register')">
           <p class="cue" x-show="hasError('verification')" x-text="errorOf('verification')"></p>
          </div>
         </div>
         {/if}
         <!-- {/if} -->
         <div class="form-item">
-         <div class="form-label">{$lang.user_password}<i>*</i></div>
+         <div class="form-label">{$lang.user_password}</div>
          <div class="input-block">
           <input name="password" type="password" class="input" size="36" />
           <p class="cue" x-show="hasError('password')" x-text="errorOf('password')"></p>
          </div>
         </div>
         <div class="form-item">
-         <div class="form-label">{$lang.user_password_confirm}<i>*</i></div>
+         <div class="form-label">{$lang.user_password_confirm}</div>
          <div class="input-block">
           <input name="password_confirm" type="password" class="input" size="36" />
           <p class="cue" x-show="hasError('password_confirm')" x-text="errorOf('password_confirm')"></p>
@@ -103,7 +102,7 @@
      <!-- {if $rec eq 'login'} 会员登录 -->
      <div class="login">
       <h3>{$lang.user_login}<em>{$lang.user_login_cue}</em></h3>
-      <form id="login" x-data="douForm()" @submit.prevent="submit" action="{url link='user.login_post'}" method="post">
+      <form data-user-password-login id="login" x-data="douForm()" @submit.prevent="submit" action="{url link='user.login_post'}" method="post">
        {include file="inc/honeypot.tpl"}
        <!-- {if $param.login_mode neq 'weixin'} -->
        <div class="form">
@@ -196,7 +195,7 @@
         <div class="form-item">
          <div class="input-block">
           <input type="text" name="verification" class="input captcha" placeholder="{$lang.please_input}{$lang.captcha}" autocomplete="off" style="width: 150px" />
-          <input type="button" value="{$lang.verification_get}" id="btnCaptcha" class="btn-captcha" onclick="sendCaptcha('sms', 'shouji', '{$captcha_token}', 'allow_phone_exist')">
+          <input type="button" value="{$lang.verification_get}" id="btnCaptcha" class="btn-captcha" onclick="sendCaptcha('sms', 'shouji', '{$captcha_token}', 'allow_phone_exist', 'login')">
           <p class="cue" x-show="hasError('verification')" x-text="errorOf('verification')"></p>
          </div>
         </div>
@@ -243,49 +242,6 @@
          <div class="input-block">
           <input type="hidden" name="token" value="{$token}" />
           <input type="submit" name="submit" class="btn" value="{$lang.user_password_reset_btn_check}" />
-         </div>
-        </div>
-       </div>
-      </form>
-      <!-- {elseif $act eq 'check'} -->
-      <h3>{$lang.user_password_reset_check}<em>{$user_password_reset_check_cue}</em></h3>
-      <div class="type">
-       <a{if $type.value eq 'sms' } class="active" {/if} href="{$type.sms}">{$lang.verification_sms}</a>
-        <!-- {if $user_info.email} -->
-        <a{if $type.value eq 'email' } class="active" {/if} href="{$type.email}">{$lang.verification_email}</a>
-         <!-- {/if} -->
-      </div>
-      <form action="{url link='user.password_reset_post'}" method="post">
-       <div class="form">
-        <!-- {if $type.value eq 'sms'} -->
-        <div class="form-item account">{$lang.user_mobile}：{$user_info.mobile}</div>
-        <div class="form-item">
-         <div class="form-label">{$lang.captcha}</div>
-         <div class="input-block">
-          <input id="shouji" type="hidden" value="{$user_info.mobile}" />
-          <input type="text" name="verification" class="input" style="width: 205px;" placeholder="{$lang.please_input}{$lang.captcha}" autocomplete="off" />
-          <input type="button" value="{$lang.verification_get}" id="btnCaptcha" class="btn-captcha" onclick="sendCaptcha('sms', 'shouji', '{$captcha_token}', 'allow_phone_exist')">
-          <p id="verification" class="cue"></p>
-         </div>
-        </div>
-        <!-- {else} -->
-        <div class="form-item account">{$lang.user_email}：{$user_info.email}</div>
-        <div class="form-item">
-         <div class="form-label">{$lang.captcha}</div>
-         <div class="input-block">
-          <input id="youxiang" type="hidden" value="{$user_info.email}" />
-          <input type="text" name="verification" class="input" style="width: 205px;" placeholder="{$lang.please_input}{$lang.captcha}" autocomplete="off" />
-          <input type="button" value="{$lang.verification_get}" id="btnCaptcha" class="btn-captcha" onclick="sendCaptcha('email', 'youxiang', '{$captcha_token}', 'allow_phone_exist')">
-          <p id="verification" class="cue"></p>
-         </div>
-        </div>
-        <!-- {/if} -->
-        <div class="form-item submit">
-         <div class="input-block">
-          <input type="hidden" name="act" value="check" />
-          <input type="hidden" name="type" value="{$type.value}" />
-          <input type="hidden" name="token" value="{$token}" />
-          <input type="submit" name="submit" class="btn" value="{$lang.btn_submit}" />
          </div>
         </div>
        </div>
@@ -338,7 +294,7 @@
          <div class="input-block">
           <input id="shouji" type="hidden" value="{$user_info.mobile}" />
           <input type="text" name="verification" class="input" style="width: 205px;" placeholder="{$lang.please_input}{$lang.captcha}" autocomplete="off" />
-          <input type="button" value="{$lang.verification_get}" id="btnCaptcha" class="btn-captcha" onclick="sendCaptcha('sms', 'shouji', '{$captcha_token}', 'allow_phone_exist')">
+          <input type="button" value="{$lang.verification_get}" id="btnCaptcha" class="btn-captcha" onclick="sendCaptcha('sms', 'shouji', '{$captcha_token}', 'allow_phone_exist', '{$verification_purpose}')">
           <p id="verification" class="cue"></p>
          </div>
         </div>
@@ -349,7 +305,7 @@
          <div class="input-block">
           <input id="youxiang" type="hidden" value="{$user_info.email}" />
           <input type="text" name="verification" class="input" style="width: 205px;" placeholder="{$lang.please_input}{$lang.captcha}" autocomplete="off" />
-          <input type="button" value="{$lang.verification_get}" id="btnCaptcha" class="btn-captcha" onclick="sendCaptcha('email', 'youxiang', '{$captcha_token}', 'allow_phone_exist')">
+          <input type="button" value="{$lang.verification_get}" id="btnCaptcha" class="btn-captcha" onclick="sendCaptcha('email', 'youxiang', '{$captcha_token}', 'allow_phone_exist', '{$verification_purpose}')">
           <p id="verification" class="cue"></p>
          </div>
         </div>
@@ -381,7 +337,7 @@
         <div class="form-item">
          <div class="input-block">
           <input type="text" name="verification" class="input" placeholder="{$lang.please_input}{$lang.captcha}" autocomplete="off" />
-          <input type="button" value="{$lang.verification_get}" id="btnCaptcha" class="btn-captcha" onclick="sendCaptcha('sms', 'shouji', '{$captcha_token}')">
+          <input type="button" value="{$lang.verification_get}" id="btnCaptcha" class="btn-captcha" onclick="sendCaptcha('sms', 'shouji', '{$captcha_token}', 'no_allow_phone_exist', 'change_mobile')">
           <p id="verification" class="cue"></p>
          </div>
         </div>
@@ -412,7 +368,7 @@
         <div class="form-item">
          <div class="input-block">
           <input type="text" name="verification" class="input" placeholder="{$lang.please_input}{$lang.captcha}" autocomplete="off" />
-          <input type="button" value="{$lang.verification_get}" id="btnCaptcha" class="btn-captcha" onclick="sendCaptcha('email', 'youxiang', '{$captcha_token}')">
+          <input type="button" value="{$lang.verification_get}" id="btnCaptcha" class="btn-captcha" onclick="sendCaptcha('email', 'youxiang', '{$captcha_token}', 'no_allow_phone_exist', 'change_email')">
           <p id="verification" class="cue"></p>
          </div>
         </div>

@@ -114,6 +114,15 @@
       </div>
      </div>
      <!-- {/foreach} -->
+     <!-- {if $plugin.callback_url} -->
+     <div class="form-item">
+      <div class="form-label">{$plugin.callback_name}</div>
+      <div class="input-block">
+       <input type="text" class="input" size="60" value="{$plugin.callback_url}" readonly data-dou-copy />
+       <!-- {if $plugin.callback_desc} --> <p class="cue">{$plugin.callback_desc}</p><!-- {/if} -->
+      </div>
+     </div>
+     <!-- {/if} -->
      <div class="form-item">
       <input type="hidden" name="token" value="{$token}" />
       <input type="hidden" name="slug" value="{$plugin.slug}">

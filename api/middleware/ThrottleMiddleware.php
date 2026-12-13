@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Api\Middleware;
@@ -41,6 +42,7 @@ class ThrottleMiddleware extends AbstractThrottleMiddleware
         'user/register_post' => array('max' => 5, 'window' => 60),
         'user/password_reset_post' => array('max' => 5, 'window' => 300),
         'captcha/verification' => array('max' => 5, 'window' => 300),
+        'form/captcha' => array('max' => 30, 'window' => 60),
 
         // 公共匿名写接口：与各 controller 业务层 isWaterByIp 互补，前置按 IP 拦高频。
         'guestbook/store' => array('max' => 5, 'window' => 300),
@@ -93,8 +95,8 @@ class ThrottleMiddleware extends AbstractThrottleMiddleware
         if (!headers_sent()) {
             header('Retry-After: ' . (int) $retryAfter);
         }
-        $msg = lang_has('request_throttled') ? (string) lang('request_throttled') : 'request_throttled';
-        ApiResponse::error(ApiCodes::RATE_LIMITED, $msg, array(), 429)->send();
+        $msg = sprintf(lang('verification_retry_after'), max(1, $retryAfter));
+        ApiResponse::error(ApiCodes::RATE_LIMITED, $msg, array(), 429, array('retry_after' => $retryAfter))->send();
         exit;
     }
 }

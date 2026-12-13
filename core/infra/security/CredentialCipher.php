@@ -3,18 +3,17 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-10-07
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Core\Infra\Security;
-
-use Dou\Core\Facade\DB;
 
 if (!defined('IN_DOUCO')) {
     die('Hacking attempt');
@@ -51,42 +50,6 @@ class CredentialCipher
             $legacySecret = self::legacySecret();
             if ($legacySecret !== '') {
                 $this->legacyKey = self::deriveKey($legacySecret);
-            }
-        }
-    }
-
-    /**
-     * 将库内 AI 凭据从明文或旧密钥密文迁到当前 DOU_APP_KEY。
-     *
-     * @return void
-     */
-    public static function rewrapStoredCredentials()
-    {
-        self::ensureLegacyShellConstant();
-
-        if (!DB::tableExist('ai_key')) {
-            return;
-        }
-
-        $cipher = new self();
-        foreach ((array) DB::table('ai_key')->field('id, api_key, config')->select() as $row) {
-            $update = array();
-            foreach (array('api_key', 'config') as $field) {
-                $value = isset($row[$field]) ? (string) $row[$field] : '';
-                if ($value === '') {
-                    continue;
-                }
-                try {
-                    $next = $cipher->rewrapIfNeeded($value, self::CREDENTIAL_COLUMN_BYTES);
-                } catch (\RuntimeException $e) {
-                    continue;
-                }
-                if ($next !== $value) {
-                    $update[$field] = $next;
-                }
-            }
-            if ($update) {
-                DB::table('ai_key')->where('id', (int) $row['id'])->data($update)->update();
             }
         }
     }
@@ -208,23 +171,6 @@ class CredentialCipher
         }
 
         return $secret;
-    }
-
-    /**
-     * upgrade/ 不走 InitTrait，进程里没有 DOU_SHELL；从 dou_config.hash_code 补上，否则旧密文无法重包。
-     *
-     * @return void
-     */
-    private static function ensureLegacyShellConstant()
-    {
-        if (defined('DOU_SHELL')) {
-            return;
-        }
-
-        $hashCode = trim((string) DB::table('config')->where('name', 'hash_code')->value('value'));
-        if ($hashCode !== '') {
-            define('DOU_SHELL', $hashCode);
-        }
     }
 
     /**

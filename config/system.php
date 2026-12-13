@@ -3,19 +3,20 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 /**
  * 系统恒定常量（区别于 config/module.php 的"用户可调模块账本"）。
  *
- * 本文件承载框架层固定的模块短名清单，不随模块安装/卸载改写，由
+ * 本文件承载框架层固定配置，不随模块安装/卸载改写，由
  * {@see \Dou\Core\Service\System\SystemConstantsReader} 读取后灌入 Config 的
  * `system.*` 命名空间（与 `setting.*` 的模块账本分离）。
  */
@@ -48,4 +49,7 @@ return [
     // 后台自定义模板开关：空数组=关闭；写入槽位名则启用对应 admin/view/<槽位>.custom.htm（需自行创建该文件）。
     // 可选槽位：header / sidebar / toolbar / index（如 ['sidebar'] 用 sidebar.custom.htm 覆盖内置侧栏）
     'admin_theme_custom' => [],
+
+    // 支持向量的环境可新增向量列的表（不含前缀），手工备份页按实际存在的表提供整组勾选。
+    'backup_vector_tables' => ['chat_knowledge_chunk'],
 ];

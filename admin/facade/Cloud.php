@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Admin\Facade;
@@ -95,6 +96,20 @@ class Cloud
     public function changeUpdateDate($type, $cloudId, $del = false, $mode = '')
     {
         $this->updateState->changeUpdateDate($type, $cloudId, $del, $mode);
+    }
+
+    /**
+     * 清理目录已不存在的扩展安装记录。
+     *
+     * 主题 / 插件目录被手工删除后，update_date 中的残留记录会让云端继续按
+     * 已安装 / 待更新处理；对应管理页打开时调用本方法完成自愈。
+     *
+     * @param string $type theme|plugin
+     * @return void
+     */
+    public function pruneMissingExtensionRecords($type)
+    {
+        $this->updateState->pruneMissingExtensionRecords($type);
     }
 
     /**

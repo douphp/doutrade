@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Admin\Service\Setting;
@@ -60,19 +61,6 @@ class SettingService extends BaseService
         } elseif ($douParam === 'close') {
             Setting::updateConfigValue('developer', '0');
             throw new RedirectException(route('admin.setting'));
-        }
-    }
-
-    /**
-     * 站点域名为空或为 reset 时，将 config.domain 写成当前 ROOT_URL。
-     *
-     * @param mixed $domainRequest request 传入的 domain 标记（如 reset）
-     * @return void
-     */
-    public function syncDomainFromRoot($domainRequest)
-    {
-        if (!Config::get('site.domain', '') || $domainRequest === 'reset') {
-            Setting::updateConfigValue('domain', ROOT_URL);
         }
     }
 
@@ -166,7 +154,7 @@ class SettingService extends BaseService
     {
         $data = $validated;
         if (isset($data['domain'])) {
-            $data['domain'] = $this->normalizeDomainValue($data['domain']);
+            $data['domain'] = rtrim(trim((string) $data['domain']), '/') . '/';
         }
 
         Setting::persistFromValidated($data);
@@ -184,31 +172,6 @@ class SettingService extends BaseService
             ROOT_PATH,
             isset($_SERVER['IIS_UrlRewriteModule'])
         );
-    }
-
-    /**
-     * 站点网址字段清洗。
-     *
-     * @param mixed $value
-     * @return string|null null 仅当入参为 null；其余返回字符串（可为空串）
-     */
-    public function normalizeDomainValue($value)
-    {
-        if ($value === null) {
-            return null;
-        }
-        $value = (string) $value;
-        if ($value === '') {
-            return '';
-        }
-        if (preg_match('/[\\\~@$%^&=+{};\'"<>]/', $value)) {
-            return '';
-        }
-        if (substr($value, -1) !== '/') {
-            $value .= '/';
-        }
-
-        return $value;
     }
 
     /**

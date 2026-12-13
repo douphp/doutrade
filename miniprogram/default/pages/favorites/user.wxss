@@ -55,6 +55,24 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.favorites-list .item .box.offline .img image {
+  opacity: 0.45;
+}
+.favorites-list .item .box .con .name .offline-tag {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 8px;
+  line-height: 20px;
+  border-radius: 10px;
+  background-color: #eee;
+  color: #999;
+  font-size: 12px;
+}
+.favorites-list .empty {
+  padding: 40px 0;
+  text-align: center;
+  color: #999;
+}
 .favorites-list .item .box .con .info-number {
   display: flex;
   justify-content: space-between;

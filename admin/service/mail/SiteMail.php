@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Admin\Service\Mail;
@@ -44,15 +45,13 @@ class SiteMail
             return false;
         }
 
-        $siteUrl = rtrim(ROOT_URL, '/');
+        $url = htmlspecialchars($resetUrlBodySegment, ENT_QUOTES, 'UTF-8');
         $username = isset($user['username']) ? $user['username'] : '';
-
-        $body = $username . (isset($lang['login_password_reset_body_0']) ? $lang['login_password_reset_body_0'] : '');
-        $body .= $resetUrlBodySegment . (isset($lang['login_password_reset_body_1']) ? $lang['login_password_reset_body_1'] : '');
-        $body .= Config::get('site.site_name', '') . '. ' . $siteUrl;
-
+        $intro = isset($lang['login_password_reset_body_0']) ? $lang['login_password_reset_body_0'] : '';
+        $expiry = isset($lang['login_password_reset_body_1']) ? $lang['login_password_reset_body_1'] : '';
         $subject = isset($lang['login_password_reset']) ? $lang['login_password_reset'] : '';
-        $altBody = isset($lang['mail_altbody']) ? $lang['mail_altbody'] : '';
+        $body = htmlspecialchars($username, ENT_QUOTES, 'UTF-8') . $intro . '<a href="' . $url . '">' . $url . '</a>' . $expiry;
+        $altBody = $username . ' ' . strip_tags($intro) . "\n\n" . $resetUrlBodySegment . "\n\n" . strip_tags($expiry);
 
         return (bool) self::deliver($toEmail, $subject, $body, $altBody);
     }

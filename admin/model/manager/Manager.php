@@ -3,20 +3,20 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Admin\Model\Manager;
 
 use Dou\Core\Facade\DB;
 use Dou\Core\Orm\Model;
-use Dou\Core\Service\Admin\AdminLogAction;
 
 if (!defined('IN_DOUCO')) {
     die('Hacking attempt');
@@ -95,18 +95,6 @@ class Manager extends Model
 
     /**
      * @param int $adminId
-     * @param string $passwordHash
-     * @return bool
-     */
-    public static function updatePasswordHash($adminId, $passwordHash)
-    {
-        return static::where('id', intval($adminId))->update(array(
-            'password' => $passwordHash,
-        ));
-    }
-
-    /**
-     * @param int $adminId
      * @param int $failCount
      * @param int $lockTime
      * @return bool
@@ -158,20 +146,6 @@ class Manager extends Model
 
     /**
      * @param int $adminId
-     * @param string $tokenHash
-     * @param int $tokenExpire
-     * @return bool
-     */
-    public static function updateRememberToken($adminId, $tokenHash, $tokenExpire)
-    {
-        return static::where('id', intval($adminId))->update(array(
-            'token' => $tokenHash,
-            'token_expires_at' => $tokenExpire > 0 ? date('Y-m-d H:i:s', (int) $tokenExpire) : null,
-        ));
-    }
-
-    /**
-     * @param int $adminId
      * @param string $resetTokenHash
      * @param int $resetTokenExpire
      * @return bool
@@ -180,7 +154,7 @@ class Manager extends Model
     {
         return static::where('id', intval($adminId))->update(array(
             'reset_token' => $resetTokenHash,
-            // 与 updateRememberToken 一致：必须转成 DATETIME 字符串，
+            // 到期时间必须转成 DATETIME 字符串，
             // 直接写 unix 时间戳会被 MySQL 按 YYYYMMDDHHMMSS 解析而落成零日期或报错
             'reset_token_expires_at' => $resetTokenExpire > 0 ? date('Y-m-d H:i:s', (int) $resetTokenExpire) : null,
         ));
@@ -197,20 +171,10 @@ class Manager extends Model
             'password' => $passwordHash,
             'reset_token' => '',
             'reset_token_expires_at' => null,
+            'token' => '',
+            'token_expires_at' => null,
+            'login_fail_count' => 0,
+            'login_locked_at' => null,
         ));
-    }
-
-    /**
-     * @param string $ip
-     * @param int $since
-     * @return int
-     */
-    public static function countLoginFailuresByIp($ip, $since)
-    {
-        return (int) DB::table('admin_log')
-            ->where('ip', $ip)
-            ->where('action', AdminLogAction::LOGIN_FAIL)
-            ->where('created_at', '>=', date('Y-m-d H:i:s', (int) $since))
-            ->count();
     }
 }

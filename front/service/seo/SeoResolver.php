@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Front\Service\Seo;
@@ -108,6 +109,52 @@ class SeoResolver extends BaseService
         }
 
         return $base;
+    }
+
+    /**
+     * 当前页面的 canonical 地址（不含 QueryString）。
+     *
+     * 只输出伪静态路径：伪静态关闭（入口为 index.php?route=...）或请求落在 index.php 上时
+     * 无法界定唯一规范路径，返回空串由模板跳过输出，避免把全站 canonical 指向同一地址。
+     *
+     * 末尾斜杠只在站点首页（含语言首页）保留，其余页面统一去斜杠，
+     * 保证 /news 与 /news/ 这类同页双地址只对应一个 canonical。
+     *
+     * @return string
+     */
+    public function canonical()
+    {
+        if (!Config::get('site.rewrite', false)) {
+            return '';
+        }
+
+        $path = (string) request()->path();
+        if ($path === '' || strpos($path, 'index.php') !== false) {
+            return '';
+        }
+
+        $basePath = rtrim((string) parse_url(ROOT_URL, PHP_URL_PATH), '/');
+        if ($basePath !== '' && strpos($path . '/', $basePath . '/') === 0) {
+            $path = substr($path, strlen($basePath));
+        }
+
+        // 末尾斜杠只保留在站点首页（含语言首页）上，其余页面统一去斜杠
+        $homePath = (string) parse_url((string) Config::get('site.home_url', ROOT_URL), PHP_URL_PATH);
+        if ($homePath === '') {
+            $homePath = '/';
+        } elseif ($basePath !== '' && strpos($homePath, $basePath) === 0) {
+            $homePath = substr($homePath, strlen($basePath));
+        }
+
+        $relative = rtrim($path, '/');
+        if ($relative === '' || $relative === rtrim($homePath, '/')) {
+            $relative = '/' . ltrim($homePath, '/');
+        }
+
+        $domain = (string) Config::get('site.domain', '');
+        $domain = $domain !== '' ? $domain : ROOT_URL;
+
+        return rtrim($domain, '/') . $relative;
     }
 
     /**

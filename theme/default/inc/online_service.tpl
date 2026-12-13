@@ -73,7 +73,7 @@
   <i class="item-icon bi bi-wechat"></i>
   <div class="pop-box">
    <div class="item-box">
-    <div class="weixin-box"><img src="{$site.weixin_img}" /><p>{$site.weixin_name}</p></div>
+    <div class="weixin-box"><img src="{$site.weixin_img}" alt="{$site.weixin_name}" loading="lazy" /><p>{$site.weixin_name}</p></div>
    </div>
   </div>
  </div>
@@ -96,6 +96,9 @@
  <div class="item">
   <a class="item-icon bi bi-headset" href="{$site.chat_link}" target="_blank"></a>
  </div>
+ <!-- {/if} -->
+ <!-- {if $features.chat} -->
+ {include file="inc/chat_widget.tpl"}
  <!-- {/if} -->
  <p class="go-top"><a href="javascript:;;" onfocus="this.blur();" class="go-btn bi bi-chevron-up"></a></p>
 </div>

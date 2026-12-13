@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Admin\Controller\Page;
@@ -101,7 +102,7 @@ class PageController extends BaseController
             'page_list' => Page::pageNolevel(),
             'page' => $bundle['page'],
             'item_content' => $bundle['item_content'],
-            'download' => $this->pageService->buildPageDownloadData(0),
+            'attach_list_html' => $this->pageService->buildPageAttachmentHtml(0),
             'metadata_form' => $this->metadataFormBuilder->build('page', '', 0),
             'btn_lang' => $langFormState['btn_lang'],
             'lang_drafts' => $langFormState['lang_drafts'],
@@ -168,7 +169,7 @@ class PageController extends BaseController
             'draft_token' => '',
             'item_content' => $page['item_content'],
             'page' => $page,
-            'download' => $this->pageService->buildPageDownloadData($id),
+            'attach_list_html' => $this->pageService->buildPageAttachmentHtml($id),
             'metadata_form' => $this->metadataFormBuilder->build('page', isset($page['metadata']) ? $page['metadata'] : '', $id),
             'btn_lang' => $langFormState['btn_lang'],
             'lang_drafts' => $langFormState['lang_drafts'],

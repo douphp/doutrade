@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 /**
@@ -53,8 +54,8 @@ Route::name('api.')->group(function () {
 
     // weixin 子控制器为单条 flat 路由，name 段（user.weixin.*）与 module.action 推导不一致，
     // 故保留显式 name（在 api. 组前缀下幂等）；module 归一为父 user + sub('weixin')。
-    Route::get('user/weixin/get_phone', WeixinController::class, 'get_phone', 'user', 'api.user.weixin.get_phone', array(), 'weixin');
-    Route::get('user/weixin/login', WeixinController::class, 'login', 'user', 'api.user.weixin.login', array(), 'weixin');
+    Route::post('user/weixin/get_phone', WeixinController::class, 'get_phone', 'user', 'api.user.weixin.get_phone', array(), 'weixin');
+    Route::post('user/weixin/login', WeixinController::class, 'login', 'user', 'api.user.weixin.login', array(), 'weixin');
 
     Route::group('user', WorkController::class)
         ->prefix('user/work')

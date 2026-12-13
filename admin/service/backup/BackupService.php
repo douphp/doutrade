@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Admin\Service\Backup;
@@ -19,9 +20,12 @@ use Dou\Core\Facade\Session;
 use Dou\Core\Facade\Zip;
 use Dou\Core\Foundation\Configuration\Config;
 use Dou\Core\Foundation\Exception\DomainException;
+use Dou\Core\Infra\Database\DbDumpRestoreCheck;
 use Dou\Core\Infra\Database\DbDumpService;
 use Dou\Core\Service\Admin\AdminLogAction;
 use Dou\Core\Service\BaseService;
+use Dou\Core\Service\System\BackupRestoreWorkspace;
+use Dou\Core\Service\System\TempCleanupService;
 use Dou\Core\Support\Arr;
 use Dou\Core\Support\Check;
 use Dou\Core\Support\DbVersion;
@@ -46,6 +50,9 @@ class BackupService extends BaseService
 
     /** @var DbDumpService 共享导出引擎（core，快照通道同源） */
     protected $dbDump;
+
+    /** @var BackupRestoreWorkspace 还原隔离工作区 */
+    private $restoreWorkspace;
 
     /**
      * 备份包解压条目白名单。
@@ -74,20 +81,31 @@ class BackupService extends BaseService
             @mkdir($backupDir, 0777, true);
         }
         $this->dbDump = new DbDumpService();
+        $this->restoreWorkspace = new BackupRestoreWorkspace(STORAGE_PATH);
     }
 
     /**
      * 备份页：按表前缀列出库表及占用大小，供选择备份。
      *
      * @param string $prefix 表名前缀（与站点表前缀一致）
-     * @return array array('table_list' => array, 'totalsize' => int)
+     * @return array 数据表清单、存在向量列的表清单和占用大小
      */
     public function buildTableList($prefix)
     {
         $table_list = array();
+        $vector_tables = array();
+        $vector_names = array();
+        foreach ((array) Config::get('system.backup_vector_tables', array()) as $name) {
+            $vector_names[$prefix . $name] = true;
+        }
+        $vector_columns = $this->readVectorTables(array_keys($vector_names));
         $totalsize = 0;
         $query = DB::query("SHOW TABLE STATUS LIKE '" . $prefix . "%'");
         while ($table = DB::fetchArray($query)) {
+            $table['vector_backup'] = isset($table['Engine'], $vector_columns[$table['Name']]);
+            if ($table['vector_backup']) {
+                $vector_tables[] = $table['Name'];
+            }
             $table['checked'] = ($table['Engine'] === 'MyISAM') ? ' ' : 'disabled';
             $totalsize += $table['Data_length'] + $table['Index_length'];
             if ($table['Data_length'] > 10240) {
@@ -97,7 +115,43 @@ class BackupService extends BaseService
         }
         $totalsize = ceil($totalsize / 1024);
 
-        return array('table_list' => $table_list, 'totalsize' => $totalsize);
+        return array('table_list' => $table_list, 'vector_tables' => $vector_tables, 'totalsize' => $totalsize);
+    }
+
+    /**
+     * 取当前库中确实建有向量列的表名集合。
+     *
+     * 仅当库内核支持向量、且表已建立 VECTOR 列时才视为向量表；不支持向量的环境里
+     * 配置中的这些表只是普通表，备份页不应再提示「可存储向量的表」相关操作。
+     *
+     * AliSQL 的向量列在元数据中以「版本注释 + varbinary 兜底」呈现，DATA_TYPE 会回落为
+     * varbinary，真实类型要从 COLUMN_TYPE 的 vector(N) 中识别（与 SchemaSync 判定一致）。
+     *
+     * @param array $names 待检查的完整表名
+     * @return array 表名 => true
+     */
+    protected function readVectorTables(array $names)
+    {
+        if (!$names) {
+            return array();
+        }
+        $quoted = array();
+        foreach ($names as $name) {
+            $quoted[] = "'" . DB::escapeString($name) . "'";
+        }
+        $result = DB::query('SELECT DISTINCT TABLE_NAME AS table_name, DATA_TYPE AS data_type, COLUMN_TYPE AS column_type'
+            . ' FROM INFORMATION_SCHEMA.COLUMNS'
+            . ' WHERE TABLE_SCHEMA = DATABASE() AND BINARY TABLE_SCHEMA = BINARY DATABASE()'
+            . ' AND TABLE_NAME IN (' . implode(',', $quoted) . ')');
+        $tables = array();
+        while ($row = DB::fetchArray($result)) {
+            if (strtolower((string) $row['data_type']) === 'vector'
+                || preg_match('/\bvector\s*\(\s*\d+\s*\)/i', (string) $row['column_type'])) {
+                $tables[$row['table_name']] = true;
+            }
+        }
+
+        return $tables;
     }
 
     /**
@@ -254,6 +308,12 @@ class BackupService extends BaseService
         $showname = $filename . '.zip';
 
         if ($volid == 1) {
+            if ($act !== 'all' && is_array($tables) && $tables) {
+                $table_data = $this->buildTableList($prefix);
+                $selected = array_filter($tables, 'is_string');
+                $available = array_column($table_data['table_list'], 'Name');
+                $tables = array_values(array_intersect($selected, $available));
+            }
             // 首卷必须由请求显式给出表清单：未勾选任何表时直接回落到备份页提示，
             // 不能落进「读缓存续传」分支——缓存只在本分支校验通过后才写出，此时必然不存在
             if (!is_array($tables) || !$tables) {
@@ -348,13 +408,13 @@ class BackupService extends BaseService
             $volid++;
 
             $bakfile = STORAGE_PATH . 'backup/' . $sql_filename;
-            if (!is_writable(STORAGE_PATH . 'backup/')) {
+            if (@file_put_contents($bakfile, $sqldump) !== strlen($sqldump)) {
                 throw new DomainException(lang('backup_no_save'), route('admin.backup'));
             }
-            if (file_put_contents($bakfile, $sqldump) === false) {
-                throw new DomainException(lang('backup_no_save'), route('admin.backup'));
+            // chmod 可能被 disable_functions 禁用，调用前需判断，禁用后跳过权限设置
+            if (function_exists('chmod')) {
+                @chmod($bakfile, 0777);
             }
-            @chmod($bakfile, 0777);
 
             // 提示只面向最终产物：工作分卷随后会被打包并删除，不暴露 xxx_1.sql 这类中间文件名；
             // $volid 本轮已自增，实际写入的是上一号；$nextTableid 即已导完的表数
@@ -452,6 +512,9 @@ class BackupService extends BaseService
      */
     public function runImport(array $req)
     {
+        if (!TempCleanupService::holdUsageLock()) {
+            throw new DomainException(lang('backup_zip_lock_failed'), route('admin.backup.restore'));
+        }
         try {
             $filename = Arr::get($req, 'sql_filename', '');
             if (!$this->isBackupFile($filename) || strtolower(FileHelper::extension($filename)) !== 'zip') {
@@ -464,7 +527,10 @@ class BackupService extends BaseService
             if (!isset($req['volid'])) {
                 $this->clearRestore();
                 $package = $this->inspectRestorePackage($filename);
-                $directory = STORAGE_PATH . 'cache/backup_restore_' . uniqid('', true) . '/';
+                $directory = $this->restoreWorkspace->create();
+                if ($directory === false) {
+                    throw new DomainException(lang('backup_zip_extract_failed'), route('admin.backup.restore'));
+                }
                 $state = array(
                     'filename' => $filename,
                     'directory' => $directory,
@@ -477,11 +543,21 @@ class BackupService extends BaseService
                     self::$restoreAllowRules, self::$restoreDeniedExtensions)) {
                     throw new DomainException(lang('backup_zip_extract_failed'), route('admin.backup.restore'));
                 }
+                $sql_files = array();
                 foreach ($package['files'] as $file) {
-                    if (!is_readable($directory . $file)) {
+                    $path = $directory . $file;
+                    if (!is_file($path)) {
                         throw new DomainException(lang('backup_zip_sql_invalid'), route('admin.backup.restore'));
                     }
+                    $sql_files[] = $path;
                 }
+                try {
+                    $state['has_vector'] = DbDumpRestoreCheck::inspect($sql_files, array(DB::getFacadeRoot(), 'query'), true);
+                } catch (\RuntimeException $e) {
+                    throw new DomainException(sprintf(lang('backup_zip_vector_check_failed'),
+                        htmlspecialchars($e->getMessage(), ENT_QUOTES, 'UTF-8')), route('admin.backup.restore'));
+                }
+                Session::set('backup_restore', $state);
                 foreach ($package['entries'] as $entry) {
                     if (strpos($entry, 'images/') === 0 && substr($entry, -1) !== '/') {
                         if (!FileHelper::replace($directory . $entry, ROOT_PATH . $entry)) {
@@ -489,6 +565,7 @@ class BackupService extends BaseService
                         }
                     }
                 }
+                $this->restoreWorkspace->touch($directory);
                 return array(
                     'message' => $filename . lang('backup_file_unzip_success'),
                     'back_url' => route('admin.backup.import', array('sql_filename' => $filename, 'volid' => 1, 'token' => Arr::get($req, 'token', ''))),
@@ -497,9 +574,13 @@ class BackupService extends BaseService
                 );
             }
             $volid = (int) $req['volid'];
-            if (!$state || $state['filename'] !== $filename || $volid !== $state['next']
-                || !isset($state['files'][$volid - 1])) {
+            if (!$state || !isset($state['has_vector']) || $state['filename'] !== $filename || $volid !== $state['next']
+                || !isset($state['files'][$volid - 1], $state['directory'])
+                || !$this->restoreWorkspace->isAvailable($state['directory'])) {
                 throw new DomainException(lang('backup_zip_state_invalid'), route('admin.backup.restore'));
+            }
+            if (!$this->restoreWorkspace->touch($state['directory'])) {
+                throw new DomainException(lang('backup_zip_extract_failed'), route('admin.backup.restore'));
             }
             $file = $state['files'][$volid - 1];
             $sql = @file_get_contents($state['directory'] . $file);
@@ -507,13 +588,24 @@ class BackupService extends BaseService
                 throw new DomainException(lang('backup_zip_sql_invalid'), route('admin.backup.restore'));
             }
             $failed = 0;
-            if (DB::fnExecute($sql) === false) {
+            if ($state['has_vector']) {
+                try {
+                    DbDumpRestoreCheck::requireVectorSupport(array(DB::getFacadeRoot(), 'query'));
+                    if (DB::fnExecute($sql, true) === false) {
+                        throw new \RuntimeException(DB::getImportFirstError());
+                    }
+                } catch (\RuntimeException $e) {
+                    throw new DomainException(sprintf(lang('backup_zip_vector_import_failed'), basename($file),
+                        htmlspecialchars($e->getMessage(), ENT_QUOTES, 'UTF-8')), route('admin.backup.restore'));
+                }
+            } elseif (DB::fnExecute($sql) === false) {
                 $failed = max(1, (int) DB::getImportFailedCount());
             }
             $state['failed'] += $failed;
             $state['next']++;
             Session::set('backup_restore', $state);
             if ($volid < count($state['files'])) {
+                $this->restoreWorkspace->touch($state['directory']);
                 return array(
                     'message' => str_replace('d%', basename($file), lang('backup_restore_now'))
                         . ($failed ? $this->importFailedNotice($failed) : ''),
@@ -706,9 +798,8 @@ class BackupService extends BaseService
     protected function clearRestore()
     {
         $state = Session::arr('backup_restore');
-        if (!empty($state['directory'])
-            && preg_match('#^' . preg_quote(STORAGE_PATH . 'cache/backup_restore_', '#') . '[a-z0-9.]+/$#D', $state['directory'])) {
-            FileHelper::delDir($state['directory']);
+        if (isset($state['directory'])) {
+            $this->restoreWorkspace->remove($state['directory']);
         }
         Session::del('backup_restore');
     }

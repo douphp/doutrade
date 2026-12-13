@@ -30,13 +30,30 @@
       <div class="favorites-list">
        <!-- {foreach from=$favorites_list item=item} -->
        <div class="item-box">
-        <div class="item">
-         <div class="img"><a href="{$item.url}"><img src="{$item.image}" /></a></div>
-         <div class="name"><a href="{$item.url}">{$item.name}</a></div>
+        <div class="item<!-- {if $item.is_offline} --> offline<!-- {/if} -->">
+         <div class="img">
+          <!-- {if $item.is_offline} -->
+          <img src="{$item.image}" />
+          <!-- {else} -->
+          <a href="{$item.url}"><img src="{$item.image}" /></a>
+          <!-- {/if} -->
+         </div>
+         <div class="name">
+          <!-- {if $item.is_offline} -->
+          <em class="offline-tag">{$item.offline_text}</em>{$item.name}
+          <!-- {else} -->
+          <a href="{$item.url}">{$item.name}</a>
+          <!-- {/if} -->
+         </div>
          <!-- {if $item.price} -->
          <div class="price-box"><em class="price">{$item.price}</em></div>
          <!-- {/if} -->
-         <div class="action"><a href="javascript:;" onClick="addToCart('{$item.item_id}')">{$lang.order_addtocart}</a><a class="del" href="javascript:;" onclick="return douDelete('{$item.del_url}')">{$lang.del}</a></div>
+         <div class="action">
+          <!-- {if !$item.is_offline} -->
+          <a href="javascript:;" onClick="addToCart('{$item.item_id}')">{$lang.order_addtocart}</a>
+          <!-- {/if} -->
+          <a class="del" href="javascript:;" onclick="return douDelete('{$item.del_url}')">{$lang.del}</a>
+         </div>
         </div>
        </div>
        <!-- {/foreach} -->

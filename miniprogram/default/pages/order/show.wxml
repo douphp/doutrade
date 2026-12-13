@@ -7,7 +7,7 @@
     <view class="dt">{{lang.order_status}}：</view>
     <view class="dd">
      <view class="btnBox">
-      <block wx:if="{{order.status == 'pending'}}">
+      <block wx:if="{{order.can_cancel}}">
        <text class="btn-mini" data-order_sn="{{order.order_sn}}" bindtap="orderCancel">{{lang.order_cancel}}</text>
       </block>
      </view>
@@ -143,8 +143,8 @@
    </view>
   </view>
   <!-- 快递单号填写 -->
-  <view class="h3">{{order.tracking_no ? lang.order_tracking_edit : lang.order_tracking_submit}}</view>
-  <view class="table-basic" wx:if="{{shipping_list.length > 0 && (order.status == 'pending' || order.status == 'awaiting_confirmation' || order.status == 'paid' || order.status == 'completed')}}">
+  <view class="h3" wx:if="{{shipping_list.length > 0 && order.can_ship}}">{{order.tracking_no ? lang.order_tracking_edit : lang.order_tracking_submit}}</view>
+  <view class="table-basic" wx:if="{{shipping_list.length > 0 && order.can_ship}}">
    <view class="dl">
     <view class="dt">{{lang.order_shipping}}：</view>
     <view class="dd">

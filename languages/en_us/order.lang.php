@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 // Orders
@@ -23,6 +24,7 @@ $_LANG['order_info'] = 'Order Information';
 $_LANG['order_shipping_select'] = 'Select Shipping Method';
 $_LANG['order_tracking_submit'] = 'Enter Tracking Number';
 $_LANG['order_pay_check'] = 'Confirm Payment Received';
+$_LANG['order_cod_pending_receipt'] = 'Cash on delivery awaiting collection';
 $_LANG['order_cancel'] = 'Cancel Order';
 $_LANG['order_cancel_success'] = 'Order canceled successfully.';
 $_LANG['order_cancel_partial'] = '%d order(s) canceled, %d failed.';
@@ -88,6 +90,8 @@ $_LANG['order_cart_invalid_only'] = 'There are no items available for checkout i
 $_LANG['order_pay_cancelled'] = 'Payment canceled.';
 $_LANG['order_pay_confirming'] = 'Your payment is being confirmed. Please check the order list later.';
 $_LANG['order_quote_invalid'] = 'The purchase information has expired. Please place a new order.';
+$_LANG['order_checkout_changed'] = 'Checkout details have changed. Please refresh and review your order.';
+$_LANG['order_payment_amount_too_small'] = 'The converted order amount is below the minimum unit of this currency. Please adjust your order.';
 $_LANG['order_submitting'] = 'Your order is being submitted. Please wait.';
 $_LANG['order_pay_failed'] = 'Payment failed. Please try again.';
 $_LANG['order_paying'] = 'Processing payment...';
@@ -172,3 +176,11 @@ $_LANG['order_wxpay_currency_unsupported'] = 'WeChat Pay is not supported for th
 // VIP package checkout
 $_LANG['order_package_buynow_only'] = 'Please use Buy Now to purchase VIP plans.';
 $_LANG['order_vip_number_invalid'] = 'Only one VIP plan can be purchased at a time.';
+
+$_LANG['order_vip_pending'] = 'Payment received. VIP activation is pending.';
+$_LANG['order_vip_fulfilled'] = 'VIP membership granted.';
+$_LANG['order_vip_manual_review'] = 'Payment received. VIP duration is under review.';
+$_LANG['order_vip_refunded'] = 'VIP membership refunded.';
+$_LANG['order_vip_reorder'] = 'Cancel this order and place a new order to confirm the VIP duration.';
+$_LANG['order_vip_days'] = 'Verified VIP days';
+$_LANG['order_vip_reason'] = 'Reason for manual verification';

@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Core\Service\Attachment;
@@ -85,9 +86,6 @@ class AttachmentService
     /** @var ContentImageImporter */
     private $contentImporter;
 
-    /** @var ChunkedUploadHandler */
-    private $chunkedHandler;
-
     /** @var array number => array(module, uploaderType, uploaderId)：请求级主图占位登记 */
     private $reservedUploads = array();
 
@@ -108,7 +106,6 @@ class AttachmentService
         $this->attach = new AttachQuery();
         $downloader = new RemoteImageDownloader($images);
         $this->contentImporter = new ContentImageImporter($downloader, $this->repository);
-        $this->chunkedHandler = new ChunkedUploadHandler($this->repository);
     }
 
     // -----------------------------------------------------------------
@@ -657,63 +654,6 @@ class AttachmentService
         return $finalName;
     }
 
-    /**
-     * 大文件分块上传。
-     *
-     * @param mixed $module
-     * @param mixed $itemId
-     * @param string $fileField
-     * @param string $type
-     * @param string $customFilename
-     * @param string $allowFileType
-     * @param string|null $diskName
-     * @param string $uploaderKind 'admin' / 'user' / 'work'，owned 写入必填
-     * @param int $uploaderId 对应身份表主键
-     * @param array $chunkInput 分片入参：blob_num / total_blob_num / file_name / sql_link_url / file
-     * @return array
-     */
-    public function chunkedStore($module, $itemId, $fileField = 'file', $type = 'main', $customFilename = '', $allowFileType = 'zip,rar', $diskName = null, $uploaderKind = '', $uploaderId = 0, array $chunkInput = array())
-    {
-        $disk = $diskName !== null ? $this->storage->disk($diskName) : $this->resolveDisk($module, AttachmentUploadOptions::create());
-        $ownedCtx = array(
-            'uploader_type' => $this->resolveUploaderType($uploaderKind),
-            'uploader_id' => (int) $uploaderId,
-        );
-
-        return $this->chunkedHandler->handle($disk, $module, $itemId, $fileField, $type, $customFilename, $allowFileType, array(), $ownedCtx, $chunkInput);
-    }
-
-    /**
-     * 大文件分片上传草稿版：与 {@see chunkedStore()} 同语义，但以 draft 行写入 dou_file。
-     *
-     * 新建场景（item_id 缺失或为 0 + draft_token 非空）调用，业务表写入拿到真 id 后由
-     * claimByToken 一次性认领。
-     *
-     * @param string $module
-     * @param string $identityKind 'admin' / 'user' / 'work'
-     * @param int $identityId
-     * @param string $draftToken
-     * @param string $fileField
-     * @param string $type
-     * @param string $customFilename
-     * @param string $allowFileType
-     * @param string|null $diskName
-     * @param array $chunkInput 分片入参：blob_num / total_blob_num / file_name / sql_link_url / file
-     * @return array
-     */
-    public function chunkedStoreDraft($module, $identityKind, $identityId, $draftToken, $fileField = 'file', $type = 'main', $customFilename = '', $allowFileType = 'zip,rar', $diskName = null, array $chunkInput = array())
-    {
-        $disk = $diskName !== null ? $this->storage->disk($diskName) : $this->resolveDisk($module, AttachmentUploadOptions::create());
-        $uploaderType = $this->resolveUploaderType($identityKind);
-
-        return $this->chunkedHandler->handle($disk, $module, 0, $fileField, $type, $customFilename, $allowFileType, array(
-            'uploader_type' => $uploaderType,
-            'uploader_id' => (int) $identityId,
-            'draft_token' => (string) $draftToken,
-            'draft_expire_at' => date('Y-m-d H:i:s', time() + self::DRAFT_LIFETIME_SECONDS),
-        ), array(), $chunkInput);
-    }
-
     // -----------------------------------------------------------------
     // 内容拉图
     // -----------------------------------------------------------------
@@ -932,17 +872,18 @@ class AttachmentService
      * 跨身份越权 claim 不可能命中。
      *
      * @param mixed $module
-     * @param string $draftToken
+     * @param string|array $draftToken 草稿键或草稿键列表
      * @param string $itemId 真实业务主键（按字符串处理：share_sn 等零填充 / 长数字 SN 不能强转 int）
      * @param string $identityKind 'admin' / 'user' / 'work'
      * @param int $identityId
+     * @param string $type 非空时只认领指定用途
      * @return array 命中的 number 列表
      */
-    public function claimByToken($module, $draftToken, $itemId, $identityKind = '', $identityId = 0)
+    public function claimByToken($module, $draftToken, $itemId, $identityKind = '', $identityId = 0, $type = '')
     {
         $uploaderType = $this->resolveUploaderType($identityKind);
 
-        return $this->repository->claimByToken($module, $draftToken, (string) $itemId, $uploaderType, (int) $identityId);
+        return $this->repository->claimByToken($module, $draftToken, (string) $itemId, $uploaderType, (int) $identityId, $type);
     }
 
     /**
@@ -1198,7 +1139,7 @@ class AttachmentService
      * 返回前端可见的 gallery li 列表，但只暴露「当前 admin/user/work 自己」上传的部分。
      *
      * @param string $module
-     * @param string $draftToken
+     * @param string|array $draftToken 草稿键或草稿键列表
      * @param string $identityKind 'admin' / 'user' / 'work'
      * @param int $identityId
      * @param string $type gallery / main / content
@@ -1210,7 +1151,7 @@ class AttachmentService
     {
         $uploaderType = $this->resolveUploaderType($identityKind);
 
-        return $this->gallery->galleryListByDraft($module, (string) $draftToken, $uploaderType, (int) $identityId, $type, $arrayMode, $listId);
+        return $this->gallery->galleryListByDraft($module, $draftToken, $uploaderType, (int) $identityId, $type, $arrayMode, $listId);
     }
 
     /**
@@ -1522,7 +1463,7 @@ class AttachmentService
         if ($type === 'main') {
             return 'image';
         }
-        if ($type === 'gallery') {
+        if ($type === 'gallery' || $type === 'content') {
             return '';
         }
 

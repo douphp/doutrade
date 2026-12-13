@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 // 訂單中心
@@ -23,6 +24,7 @@ $_LANG['order_info'] = '訂單資訊';
 $_LANG['order_shipping_select'] = '選擇配送方式';
 $_LANG['order_tracking_submit'] = '填入物流單號';
 $_LANG['order_pay_check'] = '確認收款';
+$_LANG['order_cod_pending_receipt'] = '貨到付款待收款';
 $_LANG['order_cancel'] = '取消訂單';
 $_LANG['order_cancel_success'] = '取消訂單成功';
 $_LANG['order_cancel_wrong'] = '目前訂單狀態不能取消';
@@ -87,6 +89,8 @@ $_LANG['order_cart_invalid_only'] = '購物車中沒有可結算的商品，請�
 $_LANG['order_pay_cancelled'] = '支付已取消';
 $_LANG['order_pay_confirming'] = '支付結果確認中，請稍後在訂單列表查看';
 $_LANG['order_quote_invalid'] = '購買資訊已失效，請重新下單';
+$_LANG['order_checkout_changed'] = '結算資訊已變更，請重新整理後確認訂單';
+$_LANG['order_payment_amount_too_small'] = '換算後的訂單金額低於目前幣別的最小單位，請調整訂單';
 $_LANG['order_submitting'] = '訂單正在提交，請稍候';
 $_LANG['order_pay_failed'] = '支付失敗，請重試';
 $_LANG['order_paying'] = '支付中...';
@@ -171,3 +175,11 @@ $_LANG['order_wxpay_currency_unsupported'] = '該訂單幣種暫不支援微信�
 // VIP 套餐下單
 $_LANG['order_package_buynow_only'] = 'VIP 套餐請使用立即購買';
 $_LANG['order_vip_number_invalid'] = 'VIP 套餐一次只能購買 1 份';
+
+$_LANG['order_vip_pending'] = '已付款，VIP 開通處理中';
+$_LANG['order_vip_fulfilled'] = 'VIP 權益已發放';
+$_LANG['order_vip_manual_review'] = '已付款，VIP 天數待後台核對';
+$_LANG['order_vip_refunded'] = 'VIP 權益已退款';
+$_LANG['order_vip_reorder'] = '此訂單缺少會員天數，請取消後重新購買';
+$_LANG['order_vip_days'] = '核實的 VIP 天數';
+$_LANG['order_vip_reason'] = '天數核實說明';

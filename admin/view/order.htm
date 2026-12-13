@@ -212,6 +212,22 @@
      </tr>
     </table>
     <!-- {/if} -->
+    <!-- {if $order.need_cod_check || $order.missing_offline_payment} -->
+    <form action="{url link='admin.order.settle_manual'}" method="post" class="form-basic">
+     <input type="hidden" name="token" value="{$token}" />
+     <input type="hidden" name="order_id" value="{$order.order_id}" />
+     <!-- {if $order.need_cod_check} -->
+     <p>{$lang.order_cod_pending_receipt}</p>
+     <button type="submit" name="action" value="cod_received" class="btn" onclick="return confirm('{$lang.order_cod_confirm_receipt}');">{$lang.order_pay_check}</button>
+     <input type="text" name="reason" placeholder="{$lang.order_manual_resolution_note}" class="input" size="28" />
+     <button type="submit" name="action" value="cod_returned" class="btn-secondary">{$lang.order_cod_confirm_return}</button>
+     <!-- {else} -->
+     <p>{$lang.order_offline_ledger_missing}</p>
+     <input type="text" name="reason" placeholder="{$lang.order_manual_resolution_note}" class="input" size="28" required="required" />
+     <button type="submit" name="action" value="offline_verified_unpaid" class="btn-secondary">{$lang.order_offline_verified_unpaid}</button>
+     <!-- {/if} -->
+    </form>
+    <!-- {/if} -->
     <!-- {if $order.payment_list} -->
     <table class="table" style="margin:30px 0;">
      <tr>
@@ -287,7 +303,16 @@
     <!-- {/if} -->
     <!-- {if $order.allow_retry_paid} -->
     <div style="margin:30px 0;">
+     <!-- {if $order.vip_fulfillment eq 'manual_review'} -->
+     <form action="{url link='admin.order.retry_paid' order_id=$order.order_id}" method="post" class="form-basic">
+      <input type="hidden" name="token" value="{$token}" />
+      <input type="number" name="vip_days" min="1" max="3650" required placeholder="{$lang.order_vip_days}" />
+      <input type="text" name="vip_reason" maxlength="60" required placeholder="{$lang.order_vip_reason}" />
+      <button type="submit" class="btn">{$lang.order_retry_paid}</button>
+     </form>
+     <!-- {else} -->
      <a href="{url link='admin.order.retry_paid' order_id=$order.order_id}" class="btn js-post" style="color:#FFF;" data-confirm="确定补发付款联动（积分/分销/会员升级）？已发放的项目不会重复处理。">{$lang.order_retry_paid}</a>
+     <!-- {/if} -->
     </div>
     <!-- {/if} -->
     <!-- {if $shipping_list && $order.can_ship} -->

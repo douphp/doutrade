@@ -204,6 +204,8 @@
         <input type="hidden" name="mode" value="{$order.mode}" />
         <input type="hidden" name="quote_token" value="{$quote_token}" />
         <input type="hidden" name="submit_token" value="{$submit_token}" />
+        <input type="hidden" name="checkout_token" value="{$checkout_token}" />
+        <input type="hidden" name="checkout_items" value="{$checkout_items}" />
         <!-- {if $order.mode neq 'point'} -->
         <span class="orderAmount">{$lang.order_order_amount}：<b class="order_amount">{$order.order_amount_format}</b></span>
         <!-- {/if} -->

@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Front\Facade;
@@ -51,6 +52,22 @@ if (!defined('IN_DOUCO')) {
  */
 class Auth extends BaseService implements StatefulGuardContract
 {
+    /** @var array|null */
+    private $resolvedContext;
+
+    /**
+     * 取得当前请求已解析的会员上下文。
+     *
+     * @return array 会员或游客上下文
+     */
+    public function requestContext()
+    {
+        if ($this->resolvedContext === null) {
+            $this->resolvedContext = $this->resolveUserContext();
+        }
+        return $this->resolvedContext;
+    }
+
     /** @var UserAuthService|null */
     private $userAuthService;
 
@@ -347,9 +364,10 @@ class Auth extends BaseService implements StatefulGuardContract
     {
         // 隐式 nullable 兼容（5.6 无 ?Type、8.4 弃用隐式 nullable）：去 array 提示，非数组一律自行解析上下文。
         if (!is_array($context)) {
-            $context = $this->resolveUserContext();
+            $context = $this->requestContext();
         }
 
+        $this->resolvedContext = $context;
         $ok = isset($context['ok']) ? (bool) $context['ok'] : false;
         if (!$ok) {
             $this->reset();
@@ -375,6 +393,7 @@ class Auth extends BaseService implements StatefulGuardContract
      */
     public function reset()
     {
+        $this->resolvedContext = array('ok' => false);
         $this->userId = 0;
         $this->userProfile = array();
         $this->workId = 0;
@@ -491,6 +510,11 @@ class Auth extends BaseService implements StatefulGuardContract
      */
     public function resolveUserContext()
     {
+        if (Session::has('geo_admin_enter')) {
+            Session::clear();
+            return $this->emptyContext();
+        }
+
         $userService = $this->getUserService();
         $userId = (int) Session::get('user_id', 0);
         $shell = (string) Session::get('shell', '');
@@ -541,8 +565,7 @@ class Auth extends BaseService implements StatefulGuardContract
     public function verifySession($userId, $shell)
     {
         $row = $this->matchSession($userId, $shell);
-        if (is_array($row)) {
-            $this->touchSession();
+        if (is_array($row) && $this->touchSession()) {
             return $row;
         }
 
@@ -582,18 +605,19 @@ class Auth extends BaseService implements StatefulGuardContract
      * 刷新会员会话心跳。
      *
      * @param int $timeout
-     * @return void
+     * @return bool 会话是否仍有效
      */
     public function touchSession($timeout = 86400)
     {
         $onTime = (int) Session::get('ontime', 0);
         $now = time();
-        if ($onTime <= 0 || $now - $onTime > $timeout) {
+        if ($onTime <= 0 || $now - $onTime >= $timeout) {
             Session::clear();
-            return;
+            return false;
         }
 
         Session::set('ontime', $now);
+        return true;
     }
 
     // ---------------------------------------------------------------------

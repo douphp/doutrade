@@ -8,6 +8,7 @@ import { douMsg } from '../../utils/ui.js'
 import { captchaCountdown } from '../../utils/countdown.js'
 import { getPromotionUserSn, setPromotionUserSn } from '../../utils/promotion.js'
 import { pageTitle } from '../../utils/page_title.js'
+import { returnToAigcAfterLogin } from '../../utils/aigc_login.js'
 
 Page({
   data: {
@@ -67,7 +68,6 @@ Page({
       password_confirm: form.password_confirm,
       sns_token: that.data.sns_token,
       promotion_user_sn: that.data.promotion_user_sn,
-      sns: wx.getStorageSync('sns'),
     }
     if (isPhone) {
       payload.mobile = form.mobile
@@ -92,6 +92,8 @@ Page({
           token: data.user.token,
           user_id: data.user.user_id,
         })
+
+        if (returnToAigcAfterLogin()) return
 
         if (data.dou && data.dou.auth && data.dou.auth.is_work) {
           wx.setStorageSync('work', true)
@@ -120,7 +122,7 @@ Page({
       return
     }
     if (!this.data.captcha_token) {
-      this.loadRegisterContext()
+      this.loadRegisterContext(this.data.promotion_user_sn)
       douMsg('请稍候重试')
       return
     }
@@ -136,7 +138,7 @@ Page({
       .then(function (verification) {
         that.setData({ sending: false, verification_data: verification })
         that.countdown.start(60)
-        that.loadRegisterContext()
+        that.loadRegisterContext(that.data.promotion_user_sn)
       })
       .catch(function (err) {
         that.setData({ sending: false })

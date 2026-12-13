@@ -1,6 +1,6 @@
 // pages/favorites/favorites.ts
 Page({
-  data: {} as Record<string, any>,
-
-  onLoad() {},
+  onLoad() {
+    wx.redirectTo({ url: '/pages/favorites/user' })
+  },
 })

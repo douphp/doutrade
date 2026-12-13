@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Admin\Request\Setting;
@@ -18,6 +19,7 @@ use Dou\Admin\Model\Setting\Setting;
 use Dou\Admin\Service\Menu\AdminTabResolver;
 use Dou\Core\Domain\Currency\CurrencyCatalog;
 use Dou\Core\Foundation\Exception\DomainException;
+use Dou\Core\Support\Check;
 use Dou\Core\Web\Http\FormRequest;
 
 if (!defined('IN_DOUCO')) {
@@ -73,6 +75,11 @@ class SettingFormRequest extends FormRequest
             }
         }
 
+        if (isset($data['domain']) && (!is_string($data['domain']) || !Check::siteUrl(trim($data['domain'])))) {
+            $message = lang('config_domain_invalid');
+            throw new DomainException($message, route('admin.setting'), '', '', array('domain' => $message));
+        }
+
         return $data;
     }
 
@@ -101,6 +108,9 @@ class SettingFormRequest extends FormRequest
         // 仅当站点存在对应 config 行时校验，避免未升级站点保存设置被必填卡住
         $configNames = array_keys($model->fetchAllConfigFieldRules());
         $configTabs = $model->fetchConfigTabs();
+        if (SYSTEM_SIGN !== 'api' && $this->fieldInSubmittedTab($configTabs, 'domain', $tabRoute)) {
+            $rules['domain'] = 'required';
+        }
         if (in_array('currency_code', $configNames, true) && $this->fieldInSubmittedTab($configTabs, 'currency_code', $tabRoute)) {
             $rules['currency_code'] = 'required|regex:/^[A-Z]{3}$/';
         }

@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Core\Web\Http;
@@ -786,7 +787,11 @@ class Request
      */
     public function header($name, $default = null)
     {
-        $key = 'HTTP_' . strtoupper(str_replace('-', '_', $name));
+        $name = strtoupper(str_replace('-', '_', $name));
+        if (($name === 'CONTENT_TYPE' || $name === 'CONTENT_LENGTH') && isset($this->server[$name])) {
+            return $this->server[$name];
+        }
+        $key = 'HTTP_' . $name;
         return isset($this->server[$key]) ? $this->server[$key] : $default;
     }
 
@@ -870,44 +875,26 @@ class Request
     }
 
     /**
-     * 客户端 IP。
+     * 从直接对端向外解析可信代理链，返回首个非代理地址。
      *
-     * 候选来源（按业务优先级收集）：
-     *   1) X-Forwarded-For —— 拆分逗号后逐段（左到右，原始客户端在最左）
-     *   2) HTTP_CLIENT_IP
-     *   3) REMOTE_ADDR
-     *
-     * 匹配顺序（按用户场景的可读性诉求"优先 IPv4，再退 IPv6"）：
-     *   - 第一遍：在所有候选中找第一个 IPv4（含两种"与 IPv4 等价"的 IPv6 表达，
-     *     经 normalizeIpv4 归一化后视为 IPv4）。
-     *   - 第二遍：在所有候选中找第一个纯 IPv6 公网地址。
-     *   - 兜底：返回首段原始字符串，确保不丢失信息。
-     *
-     * 归一化（normalizeIpv4 内部）：
-     *   - `::1`            → `127.0.0.1`（IPv6 loopback ↔ IPv4 loopback）
-     *   - `::ffff:1.2.3.4` → `1.2.3.4`（IPv4-mapped IPv6，本质就是同一个 IPv4）
-     *   其它纯 IPv6 地址保留原样，不做有损转换。
-     *
-     * @return string
+     * @return string 客户端地址
      */
     public function ip()
     {
-        $candidates = $this->collectClientIpCandidates();
-
-        foreach ($candidates as $candidate) {
-            $normalized = $this->normalizeIpv4($candidate);
-            if (filter_var($normalized, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
-                return $normalized;
+        $remote = (string) $this->server('REMOTE_ADDR', '');
+        $peer = $remote;
+        $forwarded = array_reverse(explode(',', (string) $this->header('X-Forwarded-For', '')));
+        foreach ($forwarded as $hop) {
+            if (!self::proxyMatches($peer, self::$trustedProxies)) {
+                break;
             }
-        }
-
-        foreach ($candidates as $candidate) {
-            if (filter_var($candidate, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6)) {
-                return $candidate;
+            $hop = trim($hop);
+            if (!filter_var($hop, FILTER_VALIDATE_IP)) {
+                break;
             }
+            $peer = $hop;
         }
-
-        return isset($candidates[0]) ? $candidates[0] : '';
+        return self::normalizeIpv4($peer);
     }
 
     /**
@@ -1004,21 +991,17 @@ class Request
     }
 
     /**
-     * 当前请求的 REMOTE_ADDR 是否来自可信代理。
+     * 判断连接地址是否匹配已配置的可信代理。
      *
-     * @return bool
+     * @param string $peer 连接地址
+     * @param array $proxies 可信代理规则
+     * @return bool 是否可信
      */
-    private function isFromTrustedProxy()
+    private static function proxyMatches($peer, array $proxies)
     {
-        if (empty(self::$trustedProxies)) {
-            return false;
-        }
-        $remote = isset($this->server['REMOTE_ADDR']) ? (string) $this->server['REMOTE_ADDR'] : '';
-        if ($remote === '') {
-            return false;
-        }
-        foreach (self::$trustedProxies as $proxy) {
-            if (self::ipMatches($remote, $proxy)) {
+        foreach ($proxies as $proxy) {
+            if (self::ipMatches($peer, (string) $proxy)
+                || self::ipMatches(self::normalizeIpv4($peer), (string) $proxy)) {
                 return true;
             }
         }
@@ -1035,14 +1018,18 @@ class Request
     private static function ipMatches($ip, $rule)
     {
         if (strpos($rule, '/') === false) {
-            return $ip === $rule;
+            $address = @inet_pton($ip);
+            return $address !== false && $address === @inet_pton($rule);
         }
 
         list($subnet, $bits) = explode('/', $rule, 2);
+        if (!ctype_digit($bits)) {
+            return false;
+        }
         $bits = (int) $bits;
         $ipBin = @inet_pton($ip);
         $subnetBin = @inet_pton($subnet);
-        if ($ipBin === false || $subnetBin === false || strlen($ipBin) !== strlen($subnetBin)) {
+        if ($ipBin === false || $subnetBin === false || strlen($ipBin) !== strlen($subnetBin) || $bits > strlen($ipBin) * 8) {
             return false;
         }
 
@@ -1059,53 +1046,12 @@ class Request
     }
 
     /**
-     * 收集所有候选 IP（按业务优先级原顺序展开，已去除空白段）。
-     *
-     * 默认不信任任何代理：仅返回 REMOTE_ADDR，X-Forwarded-For / HTTP_CLIENT_IP 一律忽略，
-     * 避免客户端伪造转发头顶替真实 IP。仅当 REMOTE_ADDR 命中可信代理名单时才展开转发头。
-     *
-     * @return array
-     */
-    private function collectClientIpCandidates()
-    {
-        $remote = (isset($this->server['REMOTE_ADDR']) && $this->server['REMOTE_ADDR'] !== '')
-            ? $this->server['REMOTE_ADDR']
-            : '';
-
-        if (!$this->isFromTrustedProxy()) {
-            return $remote !== '' ? array($remote) : array();
-        }
-
-        $candidates = array();
-
-        if (!empty($this->server['HTTP_X_FORWARDED_FOR'])) {
-            $parts = explode(',', $this->server['HTTP_X_FORWARDED_FOR']);
-            foreach ($parts as $part) {
-                $trimmed = trim($part);
-                if ($trimmed !== '') {
-                    $candidates[] = $trimmed;
-                }
-            }
-        }
-
-        if (!empty($this->server['HTTP_CLIENT_IP'])) {
-            $candidates[] = trim($this->server['HTTP_CLIENT_IP']);
-        }
-
-        if ($remote !== '') {
-            $candidates[] = $remote;
-        }
-
-        return $candidates;
-    }
-
-    /**
      * 把"与 IPv4 等价"的 IPv6 表达归一化为 IPv4 文本；其它原样返回。
      *
      * @param string $ip
      * @return string
      */
-    private function normalizeIpv4($ip)
+    private static function normalizeIpv4($ip)
     {
         if ($ip === '::1') {
             return '127.0.0.1';
@@ -1159,7 +1105,7 @@ class Request
      *
      * 判定顺序：
      *   1) 服务器自身变量：HTTPS / SERVER_PORT=443 / REQUEST_SCHEME
-     *   2) 仅当 REMOTE_ADDR 命中可信代理名单时，采信 X-Forwarded-Proto
+     *   2) 仅采信可信直接对端提供的单一 X-Forwarded-Proto 值。
      *
      * @param array $server $_SERVER 快照
      * @param array $trustedProxies 可信反向代理名单（精确 IP 或 CIDR）
@@ -1177,32 +1123,10 @@ class Request
             return true;
         }
 
-        // 转发头可被客户端伪造：仅当请求确实来自我方可信代理时才采信。
-        if (empty($trustedProxies) || empty($server['HTTP_X_FORWARDED_PROTO'])) {
-            return false;
-        }
         $remote = isset($server['REMOTE_ADDR']) ? (string) $server['REMOTE_ADDR'] : '';
-        if ($remote === '') {
-            return false;
-        }
-        $fromProxy = false;
-        foreach ($trustedProxies as $proxy) {
-            if (self::ipMatches($remote, (string) $proxy)) {
-                $fromProxy = true;
-                break;
-            }
-        }
-        if (!$fromProxy) {
-            return false;
-        }
-
-        $proto = strtolower(trim((string) $server['HTTP_X_FORWARDED_PROTO']));
-        // 多级代理时可能逗号分隔，取最左（最接近客户端）。
-        if (strpos($proto, ',') !== false) {
-            $segs = explode(',', $proto);
-            $proto = trim($segs[0]);
-        }
-        return $proto === 'https';
+        return self::proxyMatches($remote, $trustedProxies)
+            && isset($server['HTTP_X_FORWARDED_PROTO'])
+            && strtolower(trim((string) $server['HTTP_X_FORWARDED_PROTO'])) === 'https';
     }
 
     /**

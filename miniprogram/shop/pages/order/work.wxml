@@ -44,7 +44,7 @@
      </view>
      <view class="btnList">
       <text class="btn-mini" data-url="/pages/order/show?order_sn={{order.order_sn}}" bindtap="douNavigateTo">{{lang.order_show}}</text>
-      <block wx:if="{{order.status == 'pending'}}">
+      <block wx:if="{{order.can_cancel}}">
        <text class="btn-mini" data-order_sn="{{order.order_sn}}" bindtap="orderCancel">{{lang.order_cancel}}</text>
       </block>
      </view>

@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 // Public language items
@@ -256,6 +257,19 @@ $_LANG['input_must_include_chinese'] = 'The input must contain Chinese character
 $_LANG['check_inputs'] = 'Please check your input.';
 
 // Email Service
+$_LANG['verification_invalid_or_expired'] = 'The verification code is invalid or has expired. Check it or request a new code.';
+$_LANG['verification_retry_after'] = 'Please try again in %d seconds.';
+$_LANG['verification_sms_limited'] = 'Too many SMS requests. Please try again later.';
+$_LANG['verification_sms_unavailable'] = 'SMS service is temporarily unavailable. Please try again later.';
+$_LANG['verification_sms_failed'] = 'Could not send the SMS. Please try again later.';
+$_LANG['verification_email_unavailable'] = 'Email service is temporarily unavailable. Please try again later.';
+$_LANG['verification_email_subject'] = 'Email verification code';
+$_LANG['verification_code_label'] = 'Verification code';
+$_LANG['user_password_reset_received'] = 'If this contact is linked to an account, check for a verification code or password reset email.';
+$_LANG['user_password_reset_mail_unavailable'] = 'Email password recovery is unavailable until the site URL is configured.';
+$_LANG['user_weixin_phone_failed'] = 'Could not retrieve your phone number from WeChat. Please try again later.';
+$_LANG['user_weixin_login_failed'] = 'WeChat sign-in is temporarily unavailable. Please try again later.';
+$_LANG['user_weixin_phone_required'] = 'Phone authorization is required. Please authorize access and try again.';
 $_LANG['mail_send_wrong'] = 'Failed to send the email. Please contact the administrator.';
 
 // User Agreement

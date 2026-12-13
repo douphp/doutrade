@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Front\Service\Order;
@@ -20,6 +21,7 @@ use Dou\Core\Domain\Payment\PaymentStatus;
 use Dou\Core\Facade\DB;
 use Dou\Core\Infra\Log\Log;
 use Dou\Core\Service\BaseService;
+use Dou\Core\Service\Order\OrderCheckoutOptions;
 use Dou\Core\Service\Order\OrderService as OrderCore;
 use Dou\Core\Service\Order\OrderStatusTransition;
 use Dou\Core\Service\Payment\PaymentService;
@@ -100,7 +102,7 @@ class CashierService extends BaseService
             ->where('user_id', $userId)
             ->first();
         $order = $orderModel ? $orderModel->getAttributes() : null;
-        if (!$order) {
+        if (!$order || !$this->canStartPayment($order)) {
             return null;
         }
 
@@ -109,6 +111,17 @@ class CashierService extends BaseService
         $order['pay_time_limit'] = $this->order->payTimeLimit($order['created_at'], true);
 
         return $order;
+    }
+
+    /**
+     * 判断订单是否仍处于允许发起付款的期限。
+     *
+     * @param array $order 订单快照
+     * @return bool
+     */
+    private function canStartPayment(array $order)
+    {
+        return time() < OrderCheckoutOptions::payDeadline($order['created_at']);
     }
 
     /**
@@ -132,10 +145,7 @@ class CashierService extends BaseService
     /** 根据订单与成功支付台账计算剩余应付，购物订单不抵扣储值余额。 */
     public function remainingAmount(array $order)
     {
-        $orderId = isset($order['order_id']) ? (int) $order['order_id'] : (int) $order['id'];
-        $paid = (float) DB::table('order_payment')->where('order_id', $orderId)
-            ->where('status', PaymentStatus::SUCCEEDED)->sum('amount');
-        return max(0, round(currency()->orderAmount($order) - $paid, 2));
+        return $this->paymentService->remainingAmount($order);
     }
 
     /** 上传付款凭证前校验订单和线下支付记录，不执行任何余额扣款。 */
@@ -144,7 +154,7 @@ class CashierService extends BaseService
         $order = DB::table('order')->where('order_sn', (string) $orderSn)
             ->where('user_id', (int) $userId)->where('status', OrderStatus::PENDING)->find();
         $payment = $this->paymentService->findBySn((string) $paymentSn);
-        $ok = $order && $payment && (int) $payment['order_id'] === (int) $order['id']
+        $ok = $order && $this->canStartPayment($order) && $payment && (int) $payment['order_id'] === (int) $order['id']
             && (string) $payment['gateway'] === 'offlinepay'
             && (string) $payment['status'] === PaymentStatus::PENDING;
         return array('ok' => (bool) $ok, 'msg' => $ok ? '' : lang('order_payment_invalid', lang('illegal')));
@@ -165,143 +175,119 @@ class CashierService extends BaseService
      */
     public function savePayEvidence($userId, $orderSn, $paymentSn, $payEvidencePath)
     {
-        $order = DB::table('order')
-            ->where('order_sn', $orderSn)
-            ->where('user_id', $userId)
-            ->find();
-        if (!$order || (string) $order['status'] !== OrderStatus::PENDING) {
+        if ((string) $payEvidencePath === '') {
             return false;
         }
-
-        $paymentSn = (string) $paymentSn;
-        $payment = $paymentSn !== '' ? $this->paymentService->findBySn($paymentSn) : null;
-        if (!$payment
-            || (int) $payment['order_id'] !== (int) $order['id']
-            || (string) $payment['gateway'] !== 'offlinepay'
-            || (string) $payment['status'] !== PaymentStatus::PENDING
-        ) {
-            Log::error('savePayEvidence invalid payment binding', array(
-                'channel' => 'order',
-                'module' => 'order',
-                'payload' => array(
-                    'order_sn' => (string) $orderSn,
-                    'user_id' => (int) $userId,
-                    'payment_sn' => $paymentSn,
-                ),
-            ));
-            return false;
-        }
-
-        if (!(string) $payEvidencePath) {
-            return false;
-        }
-
-        $offlineAmount = round((float) $payment['amount'], 2);
-        $paid = round((float) DB::table('order_payment')->where('order_id', (int) $order['id'])
-            ->where('status', PaymentStatus::SUCCEEDED)->sum('amount'), 2);
-        $remaining = max(0, round(currency()->orderAmount($order) - $paid, 2));
-
-        if ($offlineAmount + 0.005 < $remaining) {
-            Log::error('savePayEvidence offline amount not covering remaining', array(
-                'channel' => 'order',
-                'module' => 'order',
-                'payload' => array(
-                    'order_sn' => (string) $orderSn,
-                    'user_id' => (int) $userId,
-                    'offline_amount' => $offlineAmount,
-                    'remaining' => $remaining,
-                ),
-            ));
-            return false;
-        }
-
-        $this->paymentService->attachPayEvidence($paymentSn, $payEvidencePath);
-        $this->orderStatusTransition->changeStatus($orderSn, OrderStatus::AWAITING_CONFIRMATION);
-
-        $currentStatus = (string) DB::table('order')->where('id', (int) $order['id'])->value('status');
-        if ($currentStatus !== OrderStatus::AWAITING_CONFIRMATION) {
-            Log::error('savePayEvidence order not advanced', array(
-                'channel' => 'order',
-                'module' => 'order',
-                'payload' => array(
-                    'order_sn' => (string) $orderSn,
-                    'status' => $currentStatus,
-                ),
-            ));
-            return false;
-        }
-
-        DB::table('order')
-            ->where('id', (int) $order['id'])
-            ->data(array('pay_id' => 'offlinepay'))
-            ->update();
-
-        return true;
+        return $this->reserveManualPayment($userId, $orderSn, $paymentSn, 'offlinepay', $payEvidencePath);
     }
 
     /**
-     * 货到付款
+     * 选择货到付款，实际收款由后台在发货后确认。
      *
-     * 货到付款语义为「锁定订单等待发货后线下结算」，因此 payment 立即记成功；
-     * 订单状态由 {@see PaymentService::markSucceeded()} 内部 changeStatus(PAID)
-     * 推进（无物流插件 / 非 product 模块时会顺势推到 COMPLETED）。
-     *
-     * @param int $userId
-     * @param string $orderSn
-     * @param string $paymentSn 收银表单内嵌的 payment_sn
+     * @param int $userId 会员 ID
+     * @param string $orderSn 订单号
+     * @param string $paymentSn 支付流水号
      * @return bool
      */
     public function submitCod($userId, $orderSn, $paymentSn)
     {
-        $paymentSn = (string) $paymentSn;
-        if ($paymentSn === '') {
-            Log::error('submitCod missing payment_sn', array(
-                'channel' => 'order',
-                'module' => 'order',
-                'payload' => array(
-                    'order_sn' => (string) $orderSn,
-                    'user_id' => (int) $userId,
-                ),
-            ));
+        return $this->order->getShippingList()
+            && $this->reserveManualPayment($userId, $orderSn, $paymentSn, 'cod');
+    }
+
+    /**
+     * 提交线下凭证或确认货到付款方式。
+     *
+     * @param int $userId 会员 ID
+     * @param string $orderSn 订单号
+     * @param string $paymentSn 支付流水号
+     * @param string $gateway 付款方式
+     * @param string $evidence 凭证路径
+     * @return bool
+     */
+    private function reserveManualPayment($userId, $orderSn, $paymentSn, $gateway, $evidence = '')
+    {
+        if ((string) $paymentSn === '') {
+            return false;
+        }
+        $event = $gateway === 'cod' ? 'cod_selected' : 'offline_evidence_submitted';
+        try {
+            $saved = DB::transaction(function () use ($userId, $orderSn, $paymentSn, $gateway, $evidence, $event) {
+                $order = DB::table('order')->where('order_sn', $orderSn)->where('user_id', (int) $userId)
+                    ->lock('FOR UPDATE')->find();
+                if (!$order || (string) $order['status'] !== OrderStatus::PENDING || !$this->canStartPayment($order)
+                    || ($gateway === 'cod' && !OrderPolicy::canUseCod($order['module']))) {
+                    return false;
+                }
+                $payment = DB::table('order_payment')->where('order_id', (int) $order['id'])
+                    ->where('payment_sn', (string) $paymentSn)->where('gateway', $gateway)
+                    ->where('status', PaymentStatus::PENDING)->lock('FOR UPDATE')->find();
+                $remaining = $this->paymentService->remainingAmount($order, true);
+                if (!$payment || $remaining <= 0 || abs((float) $payment['amount'] - $remaining) >= 0.005
+                    || ($gateway === 'cod' && abs(currency()->orderAmount($order) - $remaining) >= 0.005)) {
+                    return false;
+                }
+                $data = $gateway === 'cod' ? array('expired_at' => null) : array('pay_evidence' => (string) $evidence);
+                $effects = array();
+                if (DB::table('order_payment')->where('id', (int) $payment['id'])->data($data)->update() === false
+                    || !$this->orderStatusTransition->changeStatus($orderSn, OrderStatus::AWAITING_CONFIRMATION,
+                        'user', (int) $userId, '', $event, $effects, array(OrderStatus::PENDING))
+                    || DB::table('order')->where('id', (int) $order['id'])->data(array('pay_id' => $gateway))->update() === false) {
+                    throw new \RuntimeException('manual payment update failed');
+                }
+                return true;
+            });
+        } catch (\Exception $e) {
+            Log::orderEvent('manual_payment_update_failed', array('order_sn' => $orderSn, 'payment_sn' => $paymentSn,
+                'gateway' => $gateway), Log::ERROR);
             return false;
         }
 
-        $order = DB::table('order')
-            ->where('order_sn', $orderSn)
-            ->where('user_id', $userId)
-            ->find();
-        if (!$order || (string) $order['status'] !== OrderStatus::PENDING
-            || !OrderPolicy::canUseCod($order['module'])) {
-            return false;
+        if ($saved) {
+            Log::orderEvent($event, array('order_sn' => $orderSn, 'payment_sn' => $paymentSn,
+                'operator_type' => 'user', 'operator_id' => (int) $userId));
         }
+        return $saved;
+    }
 
-        $payment = $this->paymentService->findBySn($paymentSn);
-        if (!$payment
-            || (int) $payment['order_id'] !== (int) $order['id']
-            || (string) $payment['gateway'] !== 'cod'
-            || (string) $payment['status'] !== PaymentStatus::PENDING
-        ) {
-            Log::error('submitCod invalid payment binding', array(
-                'channel' => 'order',
-                'module' => 'order',
-                'payload' => array(
-                    'order_sn' => (string) $orderSn,
-                    'user_id' => (int) $userId,
-                    'payment_sn' => $paymentSn,
-                ),
-            ));
-            return false;
+    /**
+     * 查找订单待人工确认的付款。
+     *
+     * @param int $orderId 订单 ID
+     * @param string $gateway 付款方式
+     * @return array|null
+     */
+    public function pendingManualPayment($orderId, $gateway)
+    {
+        $order = DB::table('order')->where('id', (int) $orderId)
+            ->where('status', OrderStatus::AWAITING_CONFIRMATION)->where('pay_id', $gateway)->find();
+        if (!$order || ($gateway === 'cod' && empty($order['shipped_at']))) {
+            return null;
         }
-
-        if (!$this->paymentService->markSucceeded($paymentSn, '')) {
-            return false;
+        $query = DB::table('order_payment')->where('order_id', (int) $orderId)
+            ->where('gateway', $gateway)->where('status', PaymentStatus::PENDING);
+        if ($gateway === 'offlinepay') {
+            $query->where('pay_evidence', '<>', '');
+        } elseif ($gateway !== 'cod') {
+            return null;
         }
+        $payment = $query->order('id DESC')->find();
+        return $payment ?: null;
+    }
 
-        DB::table('order')
-            ->where('id', (int) $order['id'])
-            ->data(array('pay_id' => 'cod'))
-            ->update();
-
-        return true;
+    /**
+     * 由已授权操作员确认线下或货到付款的实际到账。
+     *
+     * @param int $orderId 订单 ID
+     * @param string $gateway 付款方式
+     * @param string $operatorType 操作者类型
+     * @param int $operatorId 操作者 ID
+     * @return bool
+     */
+    public function confirmManualPayment($orderId, $gateway, $operatorType, $operatorId)
+    {
+        $payment = $this->pendingManualPayment($orderId, $gateway);
+        return $payment && $this->paymentService->markSucceeded((string) $payment['payment_sn'], '', '', null, '',
+            $operatorType, (int) $operatorId, $gateway === 'cod' ? 'cod_received' : 'offline_payment_confirmed');
     }
 }

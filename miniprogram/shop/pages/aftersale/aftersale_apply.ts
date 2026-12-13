@@ -33,8 +33,11 @@ Page({
         .then(function (data) {
           that.setData({
             item_list: data.item_list,
+            whole_order: data.whole_order,
+            refund_amount_format: data.refund_amount_format,
             order: data.order,
             img_list: data.img_list || [],
+            galleryReady: true,
             draft_token: data.draft_token || '',
           })
         })
@@ -56,14 +59,19 @@ Page({
   },
 
   aftersaleApply(e: WechatMiniprogram.CustomEvent) {
+    if (!this.data.galleryReady || this.data.galleryBusy || this.data.gallerySubmitting) return
     const that = this
 
+    that.setData({ gallerySubmitting: true })
     authStore.ensureLogin().then(function (ok) {
-      if (!ok) return
-      http
+      if (!ok) {
+        that.setData({ gallerySubmitting: false })
+        return
+      }
+      return http
         .post(route('aftersale.user.apply_post'), {
           order_sn: e.detail.value.order_sn,
-          type: e.detail.value.type || 'refund_only',
+          type: that.data.whole_order ? 'cancel_order' : e.detail.value.type || 'refund_only',
           reason: e.detail.value.reason,
           item_list: e.detail.value.item_list,
           draft_token: e.detail.value.draft_token || that.data.draft_token || '',
@@ -71,24 +79,18 @@ Page({
         .then(function () {
           wx.navigateTo({ url: '/pages/aftersale/aftersale' })
         })
-        .catch(function (err) {
-          douMsg(err.message || 'request_failed')
-        })
+    }).catch(function (err) {
+      that.setData({ gallerySubmitting: false })
+      douMsg(err.message || 'request_failed')
     })
   },
 
   filebox(e: WechatMiniprogram.TouchEvent) {
-    const that = this
-    filebox({ dataset: e.currentTarget.dataset } as any, function (img_list) {
-      that.setData({ img_list })
-    })
+    return filebox(this, e)
   },
 
   fileDel(e: WechatMiniprogram.TouchEvent) {
-    const that = this
-    fileDel({ dataset: e.currentTarget.dataset } as any, function (img_list) {
-      that.setData({ img_list })
-    })
+    return fileDel(this, e)
   },
 
   douNavigateTo(e: WechatMiniprogram.TouchEvent) {

@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 // 公共語言項
@@ -47,6 +48,9 @@ $_LANG['del_all'] = '批次刪除';
 $_LANG['del_check'] = '您確定要刪除「d%」嗎？';
 $_LANG['del_confirm'] = '確認刪除';
 $_LANG['del_succes'] = '刪除成功';
+$_LANG['del_batch_partial'] = '已刪除 %d 項，有 %d 項未刪除。';
+$_LANG['operation_failed'] = '操作失敗，請重試';
+$_LANG['file_claim_failed'] = '附件認領失敗，請重試';
 $_LANG['down'] = '下載';
 $_LANG['disabled'] = '停用';
 $_LANG['details'] = '查看詳情';
@@ -145,7 +149,7 @@ $_LANG['status_1'] = '顯示';
 $_LANG['switch_open'] = '開啟';
 $_LANG['switch_close'] = '關閉';
 $_LANG['sync_to_nav'] = '同步到自訂導航';
-$_LANG['sync_to_nav_cue'] = '選擇同步後，新增或編輯的分類資訊會自動同步到自訂導航（注意：如果自訂導航裡單獨改了名稱將會被覆蓋）';
+$_LANG['sync_to_nav_cue'] = '選擇同步後，分類名稱會覆蓋對應導航名稱。更換父分類時，仍位於原分類選單下的導航項會隨之移動。';
 $_LANG['time_start'] = '開始時間';
 $_LANG['time_end'] = '截止時間';
 $_LANG['unique'] = '別名';
@@ -186,8 +190,10 @@ $_LANG['login_password_forget'] = '忘記密碼';
 $_LANG['login_password_reset_action'] = '立即找回';
 $_LANG['login_password_reset_wrong'] = '管理員資訊輸入錯誤，請重試';
 $_LANG['login_password_reset_body_0'] = '您好！<br><br>您正在進行密碼找回操作，請點擊下面的連結重設您的密碼（如無法開啟，可以直接複製地址到您的瀏覽器）：<br><br>';
-$_LANG['login_password_reset_body_1'] = '<br>（此連結有效期為 24 小時，如果您沒有送出密碼重設的請求，請忽略這封郵件）<br><br>';
-$_LANG['login_password_mail_success'] = '重設密碼的郵件已經發到您的信箱：';
+$_LANG['login_password_reset_body_1'] = '<br>（此連結有效期為 30 分鐘，如果您沒有送出密碼重設的請求，請忽略這封郵件）<br><br>';
+$_LANG['login_password_mail_success'] = '如果帳號和信箱相符，您將收到密碼重設郵件。';
+$_LANG['login_rate_limited'] = '登入嘗試過多，請稍後再試。';
+$_LANG['admin_log_action_password_reset'] = '找回密碼';
 $_LANG['login_password_reset_fail'] = '找回密碼連結無效或已超過有效期';
 $_LANG['login_password_reset_password'] = '請輸入新密碼';
 $_LANG['login_password_reset_success'] = '密碼修改成功，請登入';
@@ -246,6 +252,7 @@ $_LANG['cloud_connect'] = '雲服務連接';
 $_LANG['cloud_connect_ok'] = '正常';
 $_LANG['cloud_connect_fail'] = '異常';
 $_LANG['cloud_connect_unconfigured'] = '未配置';
+$_LANG['cloud_connect_pending'] = '待檢測';
 $_LANG['cloud_connect_warning'] = '雲服務連接異常，應用市場與在線升級功能不可用，請檢查服務器網絡出站請求是否被防火牆或安全軟件攔截。';
 $_LANG['about_contributor'] = '貢獻者';
 $_LANG['about_site'] = 'DouPHP 官網';
@@ -281,7 +288,7 @@ $_LANG['tool_custom_admin_dir_btn'] = '進入設定';
 $_LANG['tool_custom_admin_dir_cue'] = '可包含「字母、數字、點、下底線、橫桿」';
 $_LANG['tool_custom_admin_dir_lowercase'] = '新目錄名不允許包含大寫字母';
 $_LANG['tool_custom_admin_dir_occupied'] = '新目錄名已被佔用，請更換一個';
-$_LANG['tool_custom_admin_dir_write_fail'] = '引導腳本寫入失敗，請檢查 storage/cache/tmp 目錄寫入權限';
+$_LANG['tool_custom_admin_dir_write_fail'] = '更名任務寫入失敗，請檢查 storage/tmp 目錄寫入權限';
 $_LANG['tool_replace_url'] = '編輯器網址替換';
 $_LANG['tool_replace_url_old'] = '舊的網址';
 $_LANG['tool_replace_url_old_cue'] = '請輸入正確的網址，如：http://www.old.com';
@@ -370,6 +377,7 @@ $_LANG['config_close_douphp_plus'] = '關閉模組擴充+';
 $_LANG['config_close_miniprogram'] = '關閉小程式';
 $_LANG['config_pure_mode'] = '開發者純淨模式';
 $_LANG['config_update_overwritten_theme'] = '升級時覆蓋模板';
+$_LANG['config_update_auto_drop_columns'] = '升級時自動刪除多餘欄位';
 $_LANG['config_open_icon'] = '開啟圖示設定項';
 $_LANG['config_open_icon_close'] = '關閉';
 $_LANG['config_open_icon_image'] = '圖片圖示';
@@ -421,6 +429,7 @@ $_LANG['mail_test_body'] = '這是一封來自本站的測試郵件，如果收�
 $_LANG['mail_test_success'] = '測試郵件發送成功，請前往收件郵件查收';
 $_LANG['config_setting_developer_cue'] = '您可在地址列中加入命令：隱藏開發者設定 index.php?route=setting&dou=close；顯示開發者設定 index.php?route=setting&dou=open。';
 $_LANG['config_update_overwritten_theme_cue'] = '關閉此項僅對非預設模板有效，如果您進行升級時不想自己定義的模板被覆蓋可以關閉此項';
+$_LANG['config_update_auto_drop_columns_cue'] = '預設關閉。關閉後升級只補充和調整欄位，不會刪除標準結構之外的欄位；開啟後將按標準結構刪除多餘欄位，二次開發或外掛新增的欄位也會被刪除，請謹慎開啟。';
 $_LANG['config_image_width_cue'] = '設定後縮圖原圖會根據這個尺寸進行同比例壓縮';
 $_LANG['config_editor_image_width_cue'] = '設定後會對編輯器上傳的圖片根據這個尺寸進行同比例壓縮';
 $_LANG['config_watermark_cue'] = '文字浮水印：先輸入顯示的文字，然後<a class="btn-outline" href="index.php?route=cloud/install&cloud_id=font">線上安裝字型</a>或<a class="btn-outline" href="http://down.douphp.com/other/font.zip" target="_blank">手動下載</a>後解壓至根目錄；圖片浮水印：先輸入小寫 img，然後將浮水印圖片上傳至「storage/watermark/watermark.png」';
@@ -435,6 +444,7 @@ $_LANG['config_ssl_cue'] = '<b>（必須伺服器已經部署 SSL 憑證）</b>�
 $_LANG['config_llms_cue'] = '幫助 AI 工具收錄您的網站';
 $_LANG['config_schema_cue'] = '幫助 AI 工具直接讀取您的產品、文章詳情';
 $_LANG['config_domain_cue'] = '您可以<a class="btn-outline" href="index.php?route=setting&domain=reset">自動取得網址</a>以自動取得當前存取的網址，或者手動輸入，格式為：http://www.domain.com/，以斜線結束，如果啟用 https 則以 https:// 開頭';
+$_LANG['config_domain_invalid'] = '請輸入有效的站點網址，須包含 http:// 或 https://。';
 $_LANG['config_chat_link'] = '線上客服連結';
 $_LANG['config_chat_link_cue'] = '請輸入第三方線上客服的連結；若已啟用系統內建 AI 助手模組，此項將自動指向站內客服會話頁';
 $thumbSizeCue = '';
@@ -575,7 +585,6 @@ $_LANG['manager_type_all'] = '超級管理員';
 $_LANG['manager_type_admin'] = '管理員';
 $_LANG['manager_type_defined'] = '自訂管理權限';
 $_LANG['manager_type_cue'] = '超級管理員擁有所有權限，管理員擁有除新增和修改管理員外所有權限，自訂管理權限擁有自訂選擇的權限';
-$_LANG['manager_action_list_empty'] = '管理員權限不能為空，請選擇！';
 $_LANG['manager_action_out'] = '您沒有操作該欄目的權限！';
 $_LANG['manager_created_at'] = '新增時間';
 $_LANG['manager_last_login'] = '最後登入時間';
@@ -589,7 +598,9 @@ $_LANG['manager_username_cue'] = '使用者名稱不能為空且至少包含 4 �
 $_LANG['manager_username_existed'] = '使用者名稱已存在，請重新輸入';
 $_LANG['manager_email_cue'] = 'E-mail 格式有誤，請重新輸入';
 $_LANG['manager_email_existed'] = 'E-mail 已存在，請重新輸入';
-$_LANG['manager_password_cue'] = '密碼不能為空，且至少包含 6 個字元';
+$_LANG['manager_password_cue'] = '新密碼至少 8 個字元，且不能超過 72 個位元組。';
+$_LANG['manager_last_super'] = '請至少保留一位超級管理員。';
+$_LANG['manager_identity_duplicate'] = '使用者名稱或電子郵件已被使用。';
 $_LANG['manager_password_confirm_cue'] = '確認密碼輸入不對';
 $_LANG['manager_old_password'] = '舊密碼';
 $_LANG['manager_old_password_cue'] = '舊密碼為空或者輸入不正確';
@@ -628,6 +639,7 @@ $_LANG['admin_log_action_backup'] = '備份';
 $_LANG['admin_log_action_restore'] = '還原';
 $_LANG['admin_log_action_cache_clear'] = '清快取';
 $_LANG['admin_log_action_replay'] = '重放';
+$_LANG['admin_log_action_export'] = '匯出';
 
 // 資料備份
 $_LANG['miniprogram'] = '微信小程式';
@@ -648,6 +660,9 @@ $_LANG['backup_sql_filesize'] = '大小';
 $_LANG['backup_sql_maketime'] = '備份日期';
 $_LANG['backup_sql_pre'] = '匯入';
 $_LANG['backup_table_name'] = '資料表名稱';
+$_LANG['backup_vector_table_group'] = '向量表組';
+$_LANG['backup_include_vector_tables'] = '包含可儲存向量的表';
+$_LANG['backup_include_vector_tables_cue'] = '批次勾選或取消向量表組，也可以逐表調整。匯入 MySQL 5.7 時可取消勾選。';
 $_LANG['backup_table_engine'] = '類型';
 $_LANG['backup_table_rows'] = '記錄數';
 $_LANG['backup_data_length'] = '資料';
@@ -680,6 +695,8 @@ $_LANG['backup_zip_sql_invalid'] = 'ZIP 必須包含一套獨立 SQL 或從第 1
 $_LANG['backup_zip_extract_failed'] = 'ZIP 備份解壓失敗，請檢查備份內容、目錄權限及可用空間';
 $_LANG['backup_zip_asset_failed'] = '資源檔案還原失敗，資料庫尚未匯入，請檢查資源目錄寫入權限';
 $_LANG['backup_zip_state_invalid'] = '還原進度已失效或卷號不正確，請重新從 ZIP 備份開始還原';
+$_LANG['backup_zip_vector_check_failed'] = '備份相容性檢查未通過，尚未還原資料和資源。%s';
+$_LANG['backup_zip_vector_import_failed'] = '含向量的備份在還原 %1$s 時失敗，已停止。此前執行的修改可能已生效，原備份仍可下載。資料庫錯誤為 %2$s';
 
 // 排序
 $_LANG['sort_sales'] = '銷量';
@@ -712,7 +729,16 @@ $_LANG['file_bigfile_btn'] = '上傳檔案';
 $_LANG['file_insert_media'] = '插入音影片';
 $_LANG['file_remote_image_local'] = '遠端圖片本地化';
 $_LANG['attach_download'] = '附件下載';
-$_LANG['attach_cue'] = '支援 pdf/doc/xls/ppt/txt/csv/zip/rar/7z，單個檔案不超過 20MB';
+$_LANG['attach_cue'] = '支援 pdf/doc/xls/ppt/txt/csv/zip/rar/7z，單個檔案不超過 2 GiB';
+$_LANG['single_attachment_local'] = '站內檔案';
+$_LANG['single_attachment_remote'] = '外部連結';
+$_LANG['single_attachment_priority'] = '外部連結優先，清空後使用站內檔案。';
+$_LANG['single_attachment_url_invalid'] = '請輸入完整的 HTTP 或 HTTPS 檔案網址。';
+$_LANG['single_attachment_expired'] = '檔案表單已過期，請重新開啟。';
+$_LANG['single_attachment_conflict'] = '檔案已更新，請重新開啟後再儲存。';
+$_LANG['attachment_chunk_failed'] = '附件上傳失敗，請重試。';
+$_LANG['attachment_chunk_missing'] = '附件分片未收齊，請重新上傳。';
+$_LANG['attachment_upload_pending'] = '請等待文件操作完成後再提交。';
 
 // 圖片裁剪
 $_LANG['crop_title'] = '圖片裁剪';

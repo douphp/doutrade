@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Front\Service\Order;
@@ -51,22 +52,28 @@ class WorkOrderService extends BaseService
     /** @var OrderPayNameResolver */
     private $payNameResolver;
 
+    /** @var CashierService */
+    private $cashier;
+
     /**
      * @param OrderCore $order
      * @param OrderItemDecorator $itemDecorator 订单项视图装配器（叠 comment_url）
      * @param PaymentService $paymentService 支付台账服务（dou_order_payment）
      * @param OrderPayNameResolver $payNameResolver 支付方式展示名解析
+     * @param CashierService $cashier 人工收款服务
      */
     public function __construct(
         OrderCore $order,
         OrderItemDecorator $itemDecorator,
         PaymentService $paymentService,
-        OrderPayNameResolver $payNameResolver
+        OrderPayNameResolver $payNameResolver,
+        CashierService $cashier
     ) {
         $this->order = $order;
         $this->itemDecorator = $itemDecorator;
         $this->paymentService = $paymentService;
         $this->payNameResolver = $payNameResolver;
+        $this->cashier = $cashier;
     }
 
     /**
@@ -121,7 +128,7 @@ class WorkOrderService extends BaseService
             $row = $model->toArray();
             $rawStatus = $model->getRawAttribute('status');
             $rawAddTime = Util::toTimestamp($model->getRawAttribute('created_at'));
-            $statusFormat = lang('order_status_' . $rawStatus);
+            $statusFormat = lang(OrderStatus::awaitsCodReceipt($row) ? 'order_cod_pending_receipt' : 'order_status_' . $rawStatus);
             $ifCanAftersale = (($aftersale instanceof AftersaleService) && Config::get('features.aftersale', false))
                 ? $aftersale->ifCanAftersale($row['id'], $operatorUserId)
                 : false;
@@ -143,6 +150,7 @@ class WorkOrderService extends BaseService
                 'order_point' => $orderPointView['point'],
                 'order_point_format' => $orderPointView['point_format'],
                 'status' => $rawStatus,
+                'can_cancel' => OrderStatus::canCancelUnshipped($row),
                 'status_format' => $statusFormat,
                 'if_can_aftersale' => $ifCanAftersale,
                 'if_payment' => $ifPayment,
@@ -206,7 +214,8 @@ class WorkOrderService extends BaseService
         $order['email'] = DB::table('user')->where('id', (int) $order['user_id'])->value('email');
         $order['pay_time_limit'] = $this->order->payTimeLimit($order['created_at'], true, true);
         $order['created_at'] = date('Y-m-d H:i:s', strtotime($order['created_at']));
-        $order['status_format'] = lang('order_status_' . $order['status']);
+        $order['status_format'] = lang(OrderStatus::awaitsCodReceipt($order) ? 'order_cod_pending_receipt' : 'order_status_' . $order['status']);
+        $order['can_cancel'] = OrderStatus::canCancelUnshipped($order);
 
         // 收货地址字段统一从 order_address 取（dou_order 平拍 contact/phone/country/province/address/postcode 已下线）
         $addrRow = DB::table('order_address')->where('order_id', (int) $order['order_id'])->find();
@@ -214,7 +223,10 @@ class WorkOrderService extends BaseService
         $order['phone'] = isset($addrRow['phone']) ? $addrRow['phone'] : '';
         $order['country'] = isset($addrRow['country']) ? $addrRow['country'] : '';
         $order['province'] = isset($addrRow['province']) ? $addrRow['province'] : '';
-        $order['address'] = isset($addrRow['address']) ? $addrRow['address'] : '';
+        $order['address'] = $addrRow ? implode(' ', array_filter(array(
+            $addrRow['country'], $addrRow['province'], $addrRow['city'], $addrRow['district'], $addrRow['address'],
+        ))) : '';
+        $order['can_ship'] = $this->order->canShip($order);
         $order['postcode'] = isset($addrRow['postcode']) ? $addrRow['postcode'] : '';
         $order['item_list'] = $this->itemDecorator->decorate(
             $this->order->getOrderItem($order['order_id']),
@@ -251,7 +263,7 @@ class WorkOrderService extends BaseService
     public function cancelWorkOrder($orderSn)
     {
         $order = DB::table('order')->where('order_sn', $orderSn)->find();
-        if (!$order || $order['status'] !== OrderStatus::PENDING) {
+        if (!$order || !OrderStatus::canCancelUnshipped($order)) {
             return false;
         }
 
@@ -263,7 +275,7 @@ class WorkOrderService extends BaseService
             'work',
             $operatorId,
             '',
-            array(OrderStatus::PENDING)
+            array((string) $order['status'])
         );
     }
 
@@ -278,12 +290,7 @@ class WorkOrderService extends BaseService
      */
     public function hasPendingOfflinePaymentLeg($orderId)
     {
-        $payment = $this->paymentService->findActivePendingWithEvidence((int) $orderId);
-        if (!$payment || !isset($payment['gateway'])) {
-            return false;
-        }
-
-        return (string) $payment['gateway'] === 'offlinepay';
+        return $this->cashier->pendingManualPayment($orderId, 'offlinepay') !== null;
     }
 
     /**
@@ -294,23 +301,7 @@ class WorkOrderService extends BaseService
      */
     public function payCheckWorkOrder($orderId)
     {
-        $order = DB::table('order')->where('id', intval($orderId))->find();
-        if (!$order
-            || (string) $order['status'] !== OrderStatus::AWAITING_CONFIRMATION
-            || (string) $order['pay_id'] !== 'offlinepay'
-        ) {
-            return false;
-        }
-
-        $payment = $this->paymentService->findActivePendingWithEvidence((int) $order['id']);
-        if (!$payment
-            || !isset($payment['gateway'])
-            || (string) $payment['gateway'] !== 'offlinepay'
-        ) {
-            return false;
-        }
-
-        return $this->paymentService->markSucceeded((string) $payment['payment_sn'], '');
+        return $this->cashier->confirmManualPayment($orderId, 'offlinepay', 'work', (int) auth('api')->id());
     }
 
     /**

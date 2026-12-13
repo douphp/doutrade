@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Admin\Service\Order;
@@ -336,7 +337,7 @@ class ReportService extends BaseService
      * 调用方在 controller 端关闭模板渲染、设置 Content-Type / Content-Disposition / Cache-Control 后再调用。
      *
      * @param array $context
-     * @return void
+     * @return int|false 导出的行数
      */
     public function exportCsv(array $context)
     {
@@ -346,7 +347,7 @@ class ReportService extends BaseService
 
         $fh = fopen('php://output', 'w');
         if (!$fh) {
-            return;
+            return false;
         }
         fwrite($fh, "\xEF\xBB\xBF");
 
@@ -355,9 +356,10 @@ class ReportService extends BaseService
             'pay_id', 'module', 'category_id', 'status', 'created_at',
         ), ',', '"', '\\');
 
-        $this->streamCsvRows($fh, $from, $to, $module);
+        $count = $this->streamCsvRows($fh, $from, $to, $module);
 
         fclose($fh);
+        return $count;
     }
 
     /**
@@ -570,14 +572,16 @@ class ReportService extends BaseService
      * @param int $to
      * @param string $module
      * @param int $limit
-     * @return array [['order_id','order_sn','amount','refunded_at'], ...]
+     * @return array [['order_id','order_sn','amount','non_sale_amount','refunded_at'], ...]
      */
     private function refundTopOrders($from, $to, $module, $limit)
     {
         $refundTbl = trim(DB::tableName('order_refund'), '`');
         $orderTbl = trim(DB::tableName('order'), '`');
 
-        $sql = "SELECT r.order_id, o.order_sn, SUM(r.base_amount) AS amount, MAX(r.refunded_at) AS refunded_at"
+        $sql = "SELECT r.order_id, o.order_sn, SUM(r.base_amount) AS amount,"
+            . " SUM(CASE WHEN r.aftersale_id = 0 THEN r.base_amount ELSE 0 END) AS non_sale_amount,"
+            . " MAX(r.refunded_at) AS refunded_at"
             . " FROM `" . $refundTbl . "` r"
             . " INNER JOIN `" . $orderTbl . "` o ON o.id = r.order_id"
             . " WHERE r.status = 'succeeded'"
@@ -598,6 +602,7 @@ class ReportService extends BaseService
                 'order_id' => (int) $r['order_id'],
                 'order_sn' => (string) $r['order_sn'],
                 'amount' => (float) $r['amount'],
+                'non_sale_amount' => (float) $r['non_sale_amount'],
                 'refunded_at' => $refundedTs !== null ? $refundedTs : 0,
                 'refunded_at_text' => $refundedTs !== null ? date('Y-m-d H:i', $refundedTs) : '',
             );
@@ -606,7 +611,7 @@ class ReportService extends BaseService
     }
 
     /**
-     * 当前窗内退款总额。
+     * 当前窗内已成交订单的售后退款总额。
      *
      * @param int $from
      * @param int $to
@@ -618,12 +623,13 @@ class ReportService extends BaseService
         $refundTbl = trim(DB::tableName('order_refund'), '`');
         $orderTbl = trim(DB::tableName('order'), '`');
 
-        $sql = "SELECT SUM(r.base_amount) FROM `" . $refundTbl . "` r";
+        $sql = "SELECT SUM(r.base_amount) FROM `" . $refundTbl . "` r"
+            . " INNER JOIN `" . $orderTbl . "` o ON o.id = r.order_id";
         if ((string) $module !== '') {
-            $sql .= " INNER JOIN `" . $orderTbl . "` o ON o.id = r.order_id"
-                . " AND o.module = '" . DB::escapeString((string) $module) . "'";
+            $sql .= " AND o.module = '" . DB::escapeString((string) $module) . "'";
         }
         $sql .= " WHERE r.status = 'succeeded'"
+            . " AND r.aftersale_id > 0 AND o.paid_at IS NOT NULL AND o.mode <> 'point'"
             . " AND r.refunded_at >= FROM_UNIXTIME(" . (int) $from . ")"
             . " AND r.refunded_at < FROM_UNIXTIME(" . (int) $to . ")";
 
@@ -781,7 +787,7 @@ class ReportService extends BaseService
      * @param int $from
      * @param int $to
      * @param string $module
-     * @return void
+     * @return int|false 导出的行数
      */
     private function streamCsvRows($fh, $from, $to, $module)
     {
@@ -802,6 +808,9 @@ class ReportService extends BaseService
         $sql .= " ORDER BY paid_at ASC LIMIT " . self::EXPORT_ROW_CAP;
 
         $rs = DB::query($sql);
+        if (!$rs) {
+            return false;
+        }
         $count = 0;
         while ($r = DB::fetchAssoc($rs)) {
             fputcsv($fh, array(
@@ -820,5 +829,6 @@ class ReportService extends BaseService
                 flush();
             }
         }
+        return $count;
     }
 }

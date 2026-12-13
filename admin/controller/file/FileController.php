@@ -3,29 +3,36 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Admin\Controller\File;
 
 use Dou\Admin\Controller\BaseController;
+use Dou\Admin\Service\Authorization\AdminGate;
+use Dou\Admin\Service\File\AttachmentChunkService;
+use Dou\Admin\Service\File\SingleAttachmentService;
 use Dou\Admin\Service\Theme\ThemeSettingsReader;
 use Dou\Core\Facade\DB;
 use Dou\Core\Facade\Session;
 use Dou\Core\Filesystem\Storage;
 use Dou\Core\Foundation\Configuration\Config;
+use Dou\Core\Foundation\Exception\DomainException;
 use Dou\Core\Service\Attachment\AttachmentRules;
 use Dou\Core\Service\Attachment\AttachmentUploadOptions;
+use Dou\Core\Service\Attachment\AttachQuery;
 use Dou\Core\Service\Attachment\LanguagePath;
 use Dou\Core\Web\Http\Request;
 use Dou\Core\Web\Http\Response;
 use Dou\Core\Web\Http\UploadedFile;
+use Dou\Core\Web\Routing\RouteManifest;
 
 if (!defined('IN_DOUCO')) {
     die('Hacking attempt');
@@ -50,13 +57,22 @@ class FileController extends BaseController
      */
     public function box(Request $request)
     {
-        $module = $request->alpha('module');
+        $module = $request->input('module', '');
+        $item_id = $request->integer('item_id', 0);
+        if (!$this->canAccessModule($module, $item_id > 0 ? 'update' : 'store')) {
+            return $this->json(array('message' => lang('illegal')), 403);
+        }
+        if ($request->post('upload_id', '') !== '') {
+            return $this->attachmentChunk($request, $module);
+        }
         Storage::build('images/' . $module . '/');
         $languagePack = LanguagePath::normalize((string) $request->post('language_pack', ''));
 
-        $item_id = $request->integer('item_id', 0);
         // 前端组件名统一用 attachment；存储/查询层沿用历史 type=attach
         $type = AttachmentRules::normalizeTypeForAdmin($request->alpha('type'));
+        if ($type === 'single') {
+            return $this->json(array('message' => lang('illegal')), 422);
+        }
         $target = $request->basicString('target');
         // img_width 未传时的兜底按类型区分：编辑器插图(content)用 editor_image_width，
         // 其余（相册 gallery 等主图类）用 image_width，避免两处配置混淆
@@ -69,6 +85,9 @@ class FileController extends BaseController
             }
         }
         $img_width = $request->digits('img_width', $img_width_fallback);
+        // 前端可按容器收紧扩展名与单文件上限；服务端只接受平台基线的子集
+        $extensions = (string) $request->post('extensions', '');
+        $max_size = $request->integer('max_size', 0);
         $field = $target . '_file';
 
         // 新建场景由表单 draft_token 驱动 → 走 storeDraft；编辑场景（已有真实 item_id）走 store 写 owned 行。
@@ -113,14 +132,16 @@ class FileController extends BaseController
                 // 白名单与上限由 AttachmentRules 统一提供，与前台同一套口径
                 $opts = AttachmentUploadOptions::create()
                     ->withDirectory('attach')
-                    ->withAllowExtensions(AttachmentRules::baselineExtensions('attach'))
-                    ->withUploadMaxKb(AttachmentRules::platformMaxKb('attach'))
+                    ->withAllowExtensions(AttachmentRules::resolveExtensions($type, $extensions))
+                    ->withUploadMaxKb(AttachmentRules::resolveMaxKb($type, $max_size))
                     ->withBusinessField($field)
                     ->withLanguagePack($languagePack)
                     ->withUploader('admin', $admin_id);
             } else {
                 $opts = AttachmentUploadOptions::create()
                     ->withImageWidth($img_width)
+                    ->withAllowExtensions(AttachmentRules::resolveExtensions($type, $extensions))
+                    ->withUploadMaxKb(AttachmentRules::resolveMaxKb($type, $max_size))
                     ->withWatermark(Config::get('site.watermark', false))
                     ->withBusinessField($field)
                     ->withLanguagePack($languagePack)
@@ -176,6 +197,18 @@ class FileController extends BaseController
         $number = preg_match("/^[a-z0-9.]+$/", $numberRaw) ? $numberRaw : '';
         if ($number === '') {
             return $this->json(array('error' => attachment()->formatFileWrong()));
+        }
+
+        $fileInfo = DB::table('file')->field('module, item_id, type, status, uploader_type, uploader_id')
+            ->where('number', $number)->find();
+        if (!$fileInfo) {
+            return $this->json(array('error' => attachment()->formatFileWrong()));
+        }
+        if (!$this->canChangeFile($fileInfo)) {
+            return $this->json(array('error' => lang('illegal')), 403);
+        }
+        if (in_array($fileInfo['type'], array('single', 'attach'), true)) {
+            return $this->json(array('error' => lang('illegal')), 422);
         }
 
         // 裁剪产物尺寸由裁剪弹窗输入框唯一决定：以产物自身宽度作为限宽，
@@ -248,6 +281,13 @@ class FileController extends BaseController
             return $this->json(array('code' => 1, 'message' => lang('file_not_exist')), 422);
         }
 
+        if ($file_info['type'] === 'single') {
+            return $this->json(array('message' => lang('illegal')), 422);
+        }
+        if (!$this->canChangeFile($file_info)) {
+            return $this->json(array('message' => lang('illegal')), 403);
+        }
+
         attachment()->delete($number);
 
         // draft 行（新建页未保存）改按 token + 上传者重查；owned 行按 item_id 重查。
@@ -261,10 +301,6 @@ class FileController extends BaseController
                 'uploader_type' => isset($file_info['uploader_type']) ? (string) $file_info['uploader_type'] : '',
                 'uploader_id' => (int) $file_info['uploader_id'],
             );
-            // 仅回显删除者自己的草稿列表：否则删到他人 draft 行时会回传他人 token 名下的附件信息
-            if ($draftCtx['uploader_type'] !== 'admin' || $draftCtx['uploader_id'] !== (int) auth('admin')->id()) {
-                $draftCtx = null;
-            }
         }
 
         $html = $this->renderFileListHtml(
@@ -275,6 +311,95 @@ class FileController extends BaseController
         );
 
         return $this->response($html);
+    }
+
+    /**
+     * 按后台业务模块与声明路由的父模块检查文件操作权限。
+     *
+     * @param string $module 业务模块
+     * @param string $action 业务动作
+     * @return bool 是否允许
+     */
+    private function canAccessModule($module, $action)
+    {
+        if (!is_string($module) || !preg_match('/^[a-z0-9_]+$/D', $module) || $module === 'file') {
+            return false;
+        }
+
+        $admin = (array) auth('admin')->user();
+        if (!$admin) {
+            return false;
+        }
+        $gate = app(AdminGate::class);
+        foreach (RouteManifest::getEntriesByType('declared') as $entry) {
+            if ($entry->module === $module && $entry->endNamespace() === 'Admin') {
+                return $gate->canAccess($admin, $module, $action, 0, $entry->parent_module);
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * 检查附件所属业务模块，草稿仅允许上传者操作。
+     *
+     * @param array $fileInfo 附件记录
+     * @return bool 是否允许
+     */
+    private function canChangeFile(array $fileInfo)
+    {
+        if ($fileInfo['status'] === 'draft') {
+            return $fileInfo['uploader_type'] === 'admin'
+                && (int) $fileInfo['uploader_id'] === (int) auth('admin')->id()
+                && $this->canAccessModule($fileInfo['module'], 'store');
+        }
+
+        $module = $fileInfo['module'];
+        if ($module === 'nav' || $module === 'show') {
+            $type = DB::table($module)->where('id', $fileInfo['item_id'])->value('type');
+            if (in_array($type, array('miniprogram', 'miniprogram_top', 'miniprogram_tabbar'), true)) {
+                $module = 'miniprogram';
+            }
+        }
+
+        return $this->canAccessModule($module, 'update');
+    }
+
+    /**
+     * 接收附件分片并返回本次新增的附件行。
+     *
+     * @param Request $request 上传请求
+     * @param string $module 业务模块
+     * @return Response 分片状态
+     */
+    private function attachmentChunk(Request $request, $module)
+    {
+        $type = AttachmentRules::normalizeTypeForAdmin($request->alpha('type'));
+        $itemId = (int) $request->integer('item_id', 0);
+        $adminId = (int) auth('admin')->id();
+        $token = (string) $request->post('draft_token', '');
+        if ($adminId <= 0 || !in_array($type, array('attach', 'single', 'content'), true)
+            || ($type === 'single' && !in_array($module, SingleAttachmentService::MODULES, true))) {
+            return $this->json(array('message' => lang('illegal')), 403);
+        }
+
+        try {
+            if ($type === 'single') {
+                app(SingleAttachmentService::class)->form($module, $itemId, $adminId, $token);
+            } elseif (($itemId <= 0 && !preg_match('/^[a-f0-9]{32}$/D', $token))
+                || ($type === 'attach' && $itemId > 0 && !DB::table($module)->where('id', $itemId)->value('id'))) {
+                throw new DomainException(lang('illegal'));
+            }
+            $row = app(AttachmentChunkService::class)->receive($request, $module, $type, $itemId, $token, $adminId);
+            if (!$row) {
+                return $this->json(array('state' => 'waiting'));
+            }
+
+            return $this->json(array('state' => 'ready', 'number' => $row['number'],
+                'html' => $type === 'content' ? $this->renderContentMedia($row) : (new AttachQuery())->renderItemHtml($row)));
+        } catch (DomainException $e) {
+            return $this->json(array('message' => $e->getMessage()), 422);
+        }
     }
 
     /**
@@ -330,74 +455,23 @@ class FileController extends BaseController
     }
 
     /**
-     * @param Request $request
-     * @return \Dou\Core\Web\Http\Response
+     * 生成正文媒体节点，并保留附件编号供认领和清理。
+     *
+     * @param array $row 附件记录
+     * @return string 编辑器插入内容
      */
-    public function bigfile(Request $request)
+    private function renderContentMedia(array $row)
     {
-        $module = $request->alpha('module');
-        $disk = Storage::build('images/' . $module . '/');
-
-        $file_type = 'zip,rar,pdf,xls,xlsx,doc,docx,wmv,avi,mp4,flv,mp3';
-
-        if ($request->input('act') == 'ext') {
-            $check_fn = $request->input('check_filename', '');
-            $name = explode('.', $check_fn);
-            $img_count = count($name);
-            $img_type = $name[$img_count - 1];
-            if (stripos($file_type, $img_type) === false) {
-                return $this->response(lang('file_support') . $file_type . lang('file_support_no') . $img_type);
-            }
-
-            return $this->response('');
+        $number = htmlspecialchars((string) $row['number'], ENT_QUOTES, 'UTF-8');
+        $url = htmlspecialchars(attachment()->url($row['number']), ENT_QUOTES, 'UTF-8');
+        $extension = strtolower(pathinfo($row['file'], PATHINFO_EXTENSION));
+        if (in_array($extension, array('wmv', 'avi', 'mp4', 'flv'), true)) {
+            return '<video src="' . $url . '" controls data-file="' . $number . '"></video>';
+        }
+        if ($extension === 'mp3') {
+            return '<audio controls><source src="' . $url . '" type="audio/mpeg" data-file="' . $number . '" /></audio>';
         }
 
-        $item_id = (int) $request->integer('item_id', 0);
-        $draft_token = (string) $request->query('draft_token', '');
-        if ($item_id <= 0 && $draft_token === '') {
-            return $this->response('');
-        }
-        $type = $request->alpha('type');
-        // 与 box() 保持一致：前端组件名 attachment 归一为历史存储值 attach
-        if ($type === 'attachment') {
-            $type = 'attach';
-        }
-        if ($type === '') {
-            return $this->response('');
-        }
-        $target = $request->basicString('target');
-        if ($target === '') {
-            return $this->response('');
-        }
-        $file_md5_value = (string) $request->post('file_md5_value', '');
-        if (!preg_match("/^[A-Za-z0-9]+$/", $file_md5_value)) {
-            return $this->response('');
-        }
-        $file_field = 'file';
-
-        $custom_filename = date('YmdHis') . '_' . substr($file_md5_value, 0, 6);
-        $uploaded = $request->file($file_field);
-        if (is_array($uploaded)) {
-            $uploaded = isset($uploaded[0]) ? $uploaded[0] : null;
-        }
-        $chunkInput = array(
-            'blob_num' => $request->post('blob_num', ''),
-            'total_blob_num' => $request->post('total_blob_num', ''),
-            'file_name' => $request->post('file_name', ''),
-            'sql_link_url' => $request->post('sql_link_url', ''),
-            'file' => $uploaded,
-        );
-        $useDraft = ($draft_token !== '' && $item_id <= 0);
-        if ($useDraft) {
-            $admin_id = (int) auth('admin')->id();
-            if ($admin_id <= 0) {
-                return $this->response('');
-            }
-            $data = attachment()->chunkedStoreDraft($module, 'admin', $admin_id, $draft_token, $file_field, $type, $custom_filename, $file_type, null, $chunkInput);
-        } else {
-            $data = attachment()->chunkedStore($module, $item_id, $file_field, $type, $custom_filename, $file_type, null, 'admin', (int) auth('admin')->id(), $chunkInput);
-        }
-
-        return $this->json($data);
+        return '<a class="btn" href="' . $url . '" target="_blank" rel="noopener" data-file="' . $number . '">' . lang('down') . '</a>';
     }
 }

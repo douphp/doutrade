@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Core\Facade;
@@ -33,8 +34,6 @@ if (!defined('IN_DOUCO')) {
  * @method static int adopt(string $module, string $number, $itemId, string $identityKind = '', int $identityId = 0)
  * @method static int release(string $module, string $number, string $identityKind = '', int $identityId = 0)
  * @method static string|false storeToDirectory(UploadedFile $file, string $disk, string $directory = '', string $basename = '', string $type = 'main', AttachmentUploadOptions $options = null)
- * @method static array chunkedStore(string $module, $itemId, string $fileField = 'file', string $type = 'main', string $customFilename = '', string $allowFileType = 'zip,rar', $diskName = null, string $uploaderKind = '', int $uploaderId = 0, array $chunkInput = array())
- * @method static array chunkedStoreDraft(string $module, string $identityKind, int $identityId, string $draftToken, string $fileField = 'file', string $type = 'main', string $customFilename = '', string $allowFileType = 'zip,rar', $diskName = null, array $chunkInput = array())
  * @method static string storeContentImages(string $module, $itemId, string $content, string $type = 'content', string $folder = '', AttachmentUploadOptions $options = null)
  * @method static string|false storeFromUrl(string $module, $itemId, string $remoteUrl, string $type = 'content', string $folder = '', string $customFilename = '', AttachmentUploadOptions $options = null, string $outputFormat = 'path')
  * @method static bool delete(string $number)

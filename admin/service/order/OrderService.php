@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Admin\Service\Order;
@@ -26,11 +27,13 @@ use Dou\Core\Service\Admin\AdminLogAction;
 use Dou\Core\Service\BaseService;
 use Dou\Core\Service\Order\OrderPayNameResolver;
 use Dou\Core\Service\Order\OrderService as OrderCore;
+use Dou\Core\Service\Order\OrderStatusTransition;
 use Dou\Core\Service\Payment\PaymentService;
 use Dou\Core\Support\Arr;
 use Dou\Core\Support\Check;
 use Dou\Core\Support\Num;
 use Dou\Core\Support\Util;
+use Dou\Front\Service\Order\CashierService;
 use Dou\Vendor\Excel\Excel;
 
 if (!defined('IN_DOUCO')) {
@@ -55,19 +58,31 @@ class OrderService extends BaseService
     /** @var OrderPayNameResolver */
     private $payNameResolver;
 
+    /** @var CashierService */
+    private $cashier;
+
+    /** @var OrderStatusTransition */
+    private $statusTransition;
+
     /**
      * @param OrderCore $order 订单模块（状态、明细、物流、自动化）
      * @param PaymentService $paymentService 支付台账服务（dou_order_payment）
      * @param OrderPayNameResolver $payNameResolver 支付方式展示名解析
+     * @param CashierService $cashier 人工收款服务
+     * @param OrderStatusTransition $statusTransition 订单状态机
      */
     public function __construct(
         OrderCore $order,
         PaymentService $paymentService,
-        OrderPayNameResolver $payNameResolver
+        OrderPayNameResolver $payNameResolver,
+        CashierService $cashier,
+        OrderStatusTransition $statusTransition
     ) {
         $this->order = $order;
         $this->paymentService = $paymentService;
         $this->payNameResolver = $payNameResolver;
+        $this->cashier = $cashier;
+        $this->statusTransition = $statusTransition;
     }
 
     /**
@@ -151,14 +166,13 @@ class OrderService extends BaseService
             $row = $model->toArray();
             $user = $model->user;
             $email = ($user instanceof \Dou\Core\Orm\Model) ? (string) $user->getRawAttribute('email') : '';
-            $status_format = lang('order_status_' . $row['status']);
+            $status_format = lang(OrderStatus::awaitsCodReceipt($row) ? 'order_cod_pending_receipt' : 'order_status_' . $row['status']);
             $oid = (int) $row['id'];
             $addr = isset($addressMap[$oid]) ? $addressMap[$oid] : array();
             $createdAtTs = Util::toTimestamp($model->getRawAttribute('created_at'));
             $order_list[] = array(
                 'order_id' => $row['id'],
                 'order_sn' => $row['order_sn'],
-                'user' => (user() !== null ? user()->format($row['user_id']) : false),
                 'email' => $email,
                 'mode' => $row['mode'],
                 'phone' => isset($addr['phone']) ? $addr['phone'] : '',
@@ -483,13 +497,15 @@ class OrderService extends BaseService
         $order['phone'] = isset($addrRow['phone']) ? $addrRow['phone'] : '';
         $order['country'] = isset($addrRow['country']) ? $addrRow['country'] : '';
         $order['province'] = isset($addrRow['province']) ? $addrRow['province'] : '';
-        $order['address'] = isset($addrRow['address']) ? $addrRow['address'] : '';
+        $order['address'] = $addrRow ? implode(' ', array_filter(array(
+            $addrRow['country'], $addrRow['province'], $addrRow['city'], $addrRow['district'], $addrRow['address'],
+        ))) : '';
         $order['postcode'] = isset($addrRow['postcode']) ? $addrRow['postcode'] : '';
 
         $paymentHistory = $this->paymentService->listByOrder((int) $order['order_id']);
         $order['payment_list'] = $this->formatPaymentList($paymentHistory, $orderCtx, $orderCtx['code']);
         $order['pay_evidence'] = $this->resolvePayEvidence($paymentHistory);
-        $pendingPayment = $this->findActiveOfflinePayment($paymentHistory);
+        $pendingPayment = $this->cashier->pendingManualPayment((int) $order['order_id'], 'offlinepay');
         $order['pending_payment'] = $pendingPayment;
 
         // 注意：$order 为 Model 实例，offsetGet 返回属性副本，不能对 $order['x'][] 做追加
@@ -534,20 +550,20 @@ class OrderService extends BaseService
         $order['need_pay_check'] = ($order['pay_id'] === 'offlinepay'
             && $order['status'] === OrderStatus::AWAITING_CONFIRMATION
             && $pendingPayment !== null);
+        $order['missing_offline_payment'] = $order['pay_id'] === 'offlinepay'
+            && $order['status'] === OrderStatus::AWAITING_CONFIRMATION && !$paymentHistory;
+        $order['need_cod_check'] = $this->cashier->pendingManualPayment((int) $order['order_id'], 'cod') !== null;
         $order['status_format'] = ($order['aftersale_status'] == 2 && (string) $order['status'] === OrderStatus::REFUNDED)
             ? lang('order_aftersale_status_2')
-            : lang('order_status_' . $order['status']);
+            : lang(OrderStatus::awaitsCodReceipt($orderRow) ? 'order_cod_pending_receipt' : 'order_status_' . $order['status']);
         $order['item_list'] = $this->order->getOrderItem($order['order_id']);
+        $order['vip_fulfillment'] = \Dou\Core\Service\Vip\VipService::fulfillment($order->getAttributes());
         $order['allow_retry_paid'] = in_array(
             (string) $order['status'],
             array(OrderStatus::PAID, OrderStatus::COMPLETED),
             true
-        );
-        $order['can_ship'] = in_array(
-            (string) $order['status'],
-            array(OrderStatus::PAID, OrderStatus::COMPLETED),
-            true
-        ) && in_array((string) $order['module'], array('product', 'item', 'equipment'), true);
+        ) || ($order['vip_fulfillment'] !== null && $order['status'] === OrderStatus::PARTIAL_REFUNDED);
+        $order['can_ship'] = $this->order->canShip($orderRow);
 
         return $order;
     }
@@ -625,113 +641,93 @@ class OrderService extends BaseService
     }
 
     /**
-     * 取当前需要管理员处理的 pending 离线付款 payment 行（如有）。
+     * 人工确认绑定凭证的线下付款。
      *
-     * @param array $rows
-     * @return array|null
-     */
-    private function findActiveOfflinePayment(array $rows)
-    {
-        foreach ($rows as $row) {
-            if (!isset($row['status'])) {
-                continue;
-            }
-            if ((string) $row['status'] !== PaymentStatus::PENDING) {
-                continue;
-            }
-            if (!empty($row['pay_evidence']) || (isset($row['gateway']) && (string) $row['gateway'] === 'offlinepay')) {
-                return $row;
-            }
-        }
-        return null;
-    }
-
-    /**
-     * 线下付款审核通过：找该订单当前 pending 的 payment，标记为 SUCCEEDED；
-     * payment 状态机会联动把订单推进到 PAID。
-     *
-     * markSucceeded 返回 false 表示订单未推进到 PAID/COMPLETED（状态机拒绝或
-     * changeStatus 内部联动回滚），此时 payment 仍保持 pending、订单状态未变，
-     * 必须抛出 DomainException 给管理员明确反馈，避免静默「点了没反应」。
-     *
-     * @param string $orderId
+     * @param int $orderId 订单 ID
      * @return string 详情页 URL
      */
     public function payCheck($orderId)
     {
-        if (!Check::number((string) $orderId)) {
-            throw new DomainException(lang('illegal'), route('admin.order'));
+        if (!$this->cashier->confirmManualPayment($orderId, 'offlinepay', 'admin', (int) auth('admin')->id())) {
+            throw new DomainException(lang('order_pay_check_failed'), route('admin.order.show', array('order_id' => $orderId)));
         }
-        $orderModel = Order::find($orderId);
-        if (!$orderModel) {
-            throw new DomainException(lang('illegal'), route('admin.order'));
-        }
-
-        $payment = $this->paymentService->findActivePendingWithEvidence((int) $orderId);
-        if (!$payment) {
-            throw new DomainException('未找到待审核的支付记录', route('admin.order.show', ['order_id' => $orderId]));
-        }
-        if (!isset($payment['gateway']) || (string) $payment['gateway'] !== 'offlinepay') {
-            throw new DomainException('当前待审核支付不是线下付款，无法人工确认', route('admin.order.show', ['order_id' => $orderId]));
-        }
-
-        if (!$this->paymentService->markSucceeded((string) $payment['payment_sn'], '')) {
-            throw new DomainException('确认收款失败，订单状态未推进，请查看日志后重试', route('admin.order.show', ['order_id' => $orderId]));
-        }
-
-        return route('admin.order.show', ['order_id' => $orderId]);
+        return route('admin.order.show', array('order_id' => $orderId));
     }
 
     /**
-     * 线下付款驳回：把当前 pending 的 payment 标记为 FAILED，并把订单回退到 PENDING，
-     * 允许用户重新上传凭证。
+     * 驳回有凭证的线下付款。
      *
-     * 顺序：先 changeStatus 回退 order 到 PENDING 并回查确认生效（AWAITING_CONFIRMATION
-     * → PENDING 不触发任何业务联动，rollback 概率极低），再 markFailed 标记 payment。
-     * 反转后即便 changeStatus 失败，payment 仍保持 pending，管理员可重试，不形成死局。
-     *
-     * @param string $orderId
-     * @param string $reason 驳回原因（写入 payment.raw_callback 留底）
+     * @param int $orderId 订单 ID
+     * @param string $reason 核对或驳回原因
      * @return string 详情页 URL
      */
     public function payReject($orderId, $reason = '')
     {
-        if (!Check::number((string) $orderId)) {
-            throw new DomainException(lang('illegal'), route('admin.order'));
+        $adminId = (int) auth('admin')->id();
+        $effects = array();
+        $rejected = DB::transaction(function () use ($orderId, $reason, $adminId, &$effects) {
+            $order = DB::table('order')->where('id', (int) $orderId)->lock('FOR UPDATE')->find();
+            if (!$order || $order['pay_id'] !== 'offlinepay' || $order['status'] !== OrderStatus::AWAITING_CONFIRMATION) {
+                return false;
+            }
+            $payment = DB::table('order_payment')->where('order_id', (int) $orderId)
+                ->where('gateway', 'offlinepay')->where('status', PaymentStatus::PENDING)->where('pay_evidence', '<>', '')
+                ->order('id DESC')->lock('FOR UPDATE')->find();
+            if (!$payment) {
+                return false;
+            }
+
+            if (!$this->paymentService->markFailed((string) $payment['payment_sn'], 'offline payment rejected', (string) $reason)
+                || !$this->statusTransition->changeStatus((string) $order['order_sn'], OrderStatus::PENDING,
+                    'admin', $adminId, '', $reason !== '' ? $reason : 'offline_payment_rejected',
+                    $effects, array(OrderStatus::AWAITING_CONFIRMATION))
+                || DB::table('order')->where('id', (int) $orderId)->data(array('paid_at' => null, 'pay_id' => ''))->update() === false) {
+                throw new \RuntimeException('offline payment rejection failed');
+            }
+            return true;
+        });
+        if (!$rejected) {
+            throw new DomainException(lang('order_pay_check_failed'), route('admin.order.show', array('order_id' => $orderId)));
         }
-        $orderModel = Order::find($orderId);
-        $orderRow = $orderModel ? $orderModel->getAttributes() : null;
-        if (!$orderRow) {
-            throw new DomainException(lang('illegal'), route('admin.order'));
+        foreach ($effects as $effect) {
+            $effect();
         }
-
-        $payment = $this->paymentService->findActivePendingWithEvidence((int) $orderId);
-        if (!$payment) {
-            throw new DomainException('未找到待审核的支付记录', route('admin.order.show', ['order_id' => $orderId]));
-        }
-        if (!isset($payment['gateway']) || (string) $payment['gateway'] !== 'offlinepay') {
-            throw new DomainException('当前待审核支付不是线下付款，无法驳回', route('admin.order.show', ['order_id' => $orderId]));
-        }
-
-        $this->order->changeStatus((string) $orderRow['order_sn'], OrderStatus::PENDING);
-
-        $currentStatus = (string) Order::whereKey($orderId)
-            ->value('status');
-        if ($currentStatus !== OrderStatus::PENDING) {
-            throw new DomainException('订单状态回退失败，请重试', route('admin.order.show', ['order_id' => $orderId]));
-        }
-
-        // 线下凭证被驳回：清除 paid_at / pay_id，避免未付款订单继续计入营收
-        DB::table('order')->where('id', (int) $orderId)->data(array(
-            'paid_at' => null,
-            'pay_id' => '',
-        ))->update();
-
-        $reason = (string) $reason;
-        $this->paymentService->markFailed((string) $payment['payment_sn'], $reason !== '' ? $reason : '管理员驳回', $reason);
-
-        return route('admin.order.show', ['order_id' => $orderId]);
+        Log::orderEvent('offline_payment_rejected', array('order_id' => (int) $orderId,
+            'operator_type' => 'admin', 'operator_id' => $adminId));
+        return route('admin.order.show', array('order_id' => $orderId));
     }
+
+    /**
+     * 处理发货后的货到付款或无流水历史待审核订单。
+     *
+     * @param int $orderId 订单 ID
+     * @param string $action 操作类型
+     * @param string $reason 核对说明
+     * @return string 详情页 URL
+     */
+    public function settleManualOrder($orderId, $action, $reason = '')
+    {
+        $url = route('admin.order.show', array('order_id' => $orderId));
+        $adminId = (int) auth('admin')->id();
+        if ($action === 'cod_received') {
+            if (!$this->cashier->confirmManualPayment($orderId, 'cod', 'admin', $adminId)) {
+                throw new DomainException(lang('order_pay_check_failed'), $url);
+            }
+            return $url;
+        }
+
+        $order = DB::table('order')->where('id', (int) $orderId)->find();
+        $returnedCod = $action === 'cod_returned';
+        $legacy = $action === 'offline_verified_unpaid' && $order && $order['pay_id'] === 'offlinepay'
+            && !$this->paymentService->listByOrder((int) $orderId);
+        if (!$order || (!$returnedCod && !$legacy) || trim((string) $reason) === ''
+            || !$this->order->cancelOrder((string) $order['order_sn'], $action . ' ' . $reason,
+                'admin', $adminId, '', array(OrderStatus::AWAITING_CONFIRMATION), $returnedCod)) {
+            throw new DomainException(lang('order_pay_check_failed'), $url);
+        }
+        return $url;
+    }
+
 
     /**
      * 标记订单级待处理退款失败（route=order/fail_refund）。
@@ -770,9 +766,11 @@ class OrderService extends BaseService
      * 部分成功后重跑不会重复发放（积分按 from=order_sn 守卫、分销自带去重、会员升级不会重复升级）。
      *
      * @param string $orderId
+     * @param int $vipDays 核实的旧单天数
+     * @param string $vipReason 核实说明
      * @return array message、back_url
      */
-    public function retryPaidEffects($orderId)
+    public function retryPaidEffects($orderId, $vipDays = 0, $vipReason = '')
     {
         if (!Check::number((string) $orderId)) {
             throw new DomainException(lang('illegal'), route('admin.order'));
@@ -784,11 +782,27 @@ class OrderService extends BaseService
         }
 
         $showUrl = route('admin.order.show', ['order_id' => $orderId]);
-        if (!in_array((string) $order['status'], array(OrderStatus::PAID, OrderStatus::COMPLETED), true)) {
+        $vipService = \Dou\Core\Service\Vip\VipService::class;
+        $vipFulfillment = $vipService::fulfillment($order->getAttributes());
+        if (!in_array((string) $order['status'], array(OrderStatus::PAID, OrderStatus::COMPLETED), true)
+            && !($vipFulfillment !== null && $order['status'] === OrderStatus::PARTIAL_REFUNDED)) {
             throw new DomainException(lang('order_retry_paid_invalid'), $showUrl);
         }
 
-        $this->order->retryPaidEffects((string) $order['order_sn']);
+        if ($vipFulfillment === 'manual_review') {
+            try {
+                $confirmed = app($vipService)->confirmLegacy((string) $order['order_sn'], $vipDays,
+                    (int) auth('admin')->id(), $vipReason);
+            } catch (\Exception $e) {
+                $confirmed = false;
+            }
+            if (!$confirmed) {
+                throw new DomainException(lang('order_vip_manual_review'), $showUrl);
+            }
+        }
+        if (!$this->order->retryPaidEffects((string) $order['order_sn'])) {
+            throw new DomainException(lang('order_vip_pending'), $showUrl);
+        }
         audit()->writeAdminLog((int) auth('admin')->id(), AdminLogAction::REPLAY, 1, 'ORDER:' . $order['order_sn']);
 
         return array(
@@ -852,14 +866,18 @@ class OrderService extends BaseService
             if (empty($checkbox)) {
                 throw new DomainException(lang('order_select_empty'), route('admin.order'));
             }
-            Excel::export('order', $this->buildExcelOrderList(array(), $checkbox));
+            $rows = $this->buildExcelOrderList(array(), $checkbox);
+            audit()->writeAdminLog((int) auth('admin')->id(), AdminLogAction::EXPORT, 1, 'ORDER:selected:' . count($rows['list']));
+            Excel::export('order', $rows);
 
             return null;
         }
 
         if ($action === 'excel_all') {
             // 导出与列表页完全一致的筛选结果
-            Excel::export('order', $this->buildExcelOrderList($data));
+            $rows = $this->buildExcelOrderList($data);
+            audit()->writeAdminLog((int) auth('admin')->id(), AdminLogAction::EXPORT, 1, 'ORDER:filtered:' . count($rows['list']));
+            Excel::export('order', $rows);
 
             return null;
         }
@@ -1002,7 +1020,7 @@ class OrderService extends BaseService
      */
     public function set()
     {
-        $set_list = array('order_pay_timeout', 'order_allow_aftersale_time', 'order_allow_comment_time', 'order_quick_buy');
+        $set_list = array('order_pay_timeout', 'order_allow_aftersale_time', 'order_allow_comment_time', 'order_quick_buy', 'order_cron_key');
         foreach ($set_list as $name) {
             if (!DB::table('parameter')->where('name', $name)->value('name')) {
                 DB::table('parameter')->data(array(
@@ -1070,19 +1088,6 @@ class OrderService extends BaseService
                 $q->where('id', -1);
             }
         };
-    }
-
-    /**
-     * 后台发起退款，委托 Order 模块处理。
-     *
-     * @param int|string $orderId
-     * @param float $amount
-     * @param string $remark
-     * @return bool
-     */
-    public function processRefund($orderId, $amount, $remark = '')
-    {
-        return $this->order->adminRefund($orderId, $amount, $remark);
     }
 
     /**

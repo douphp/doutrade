@@ -60,21 +60,20 @@ class GoogleProvider implements ConnectPluginProviderInterface
                     'field' => 'client_id',
                     'name' => 'Client ID',
                     'type' => 'text',
-                    'desc' => 'Google OAuth 2.0 客户端 ID（xxxxxxxx.apps.googleusercontent.com），'
-                        . '在 Google Cloud Console → API 和服务 → 凭据 → OAuth 2.0 客户端 ID 中创建。'
-                        . '创建时需在「已授权的重定向 URI」中添加：'
-                        . ROOT_URL . 'index.php?route=plugin/google/finish',
+                    'desc' => 'Google Cloud Console（console.cloud.google.com）「API 和服务->凭据->OAuth 2.0 客户端 ID」中创建后获取。',
                     'value' => '',
                 ),
                 array(
                     'field' => 'client_secret',
                     'name' => 'Client Secret',
                     'type' => 'textarea',
-                    'desc' => 'Google OAuth 2.0 客户端密钥，与 Client ID 配对使用。'
-                        . '在创建 OAuth 2.0 客户端 ID 时生成，注意保密。',
+                    'desc' => '同一 OAuth 客户端详情页中的客户端密钥，与 Client ID 配对使用。',
                     'value' => '',
                 ),
             ),
+            'callback_name' => '回调地址（重定向 URI）',
+            'callback_url' => ROOT_URL . 'index.php?route=plugin/google/finish',
+            'callback_desc' => '在 OAuth 2.0 客户端详情页「已获授权的重定向 URI」中添加此完整地址，需与本站完全一致。',
         );
     }
 

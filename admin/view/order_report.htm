@@ -266,6 +266,7 @@
       <tr>
        <th class="text-left">{$lang.order_report_pay_name}</th>
        <th width="100" class="text-right">{$lang.order_report_orders}</th>
+       <th width="130" class="text-right">{$lang.order_report_legacy_orders}</th>
        <th width="120" class="text-right">{$lang.order_report_revenue}</th>
        <th width="80" class="text-right">{$lang.order_report_share}</th>
       </tr>
@@ -273,6 +274,7 @@
       <tr>
        <td>{$row.pay_name}</td>
        <td class="text-right">{$row.orders}</td>
+       <td class="text-right">{$row.legacy_orders}</td>
        <td class="text-right">{$site.currency_base_symbol}{$row.revenue|string_format:"%.2f"}</td>
        <td class="text-right">{$row.share}%</td>
       </tr>
@@ -288,6 +290,7 @@
        <th width="50">#</th>
        <th class="text-left">{$lang.order_report_order_sn}</th>
        <th width="120" class="text-right">{$lang.order_report_refund_amount}</th>
+       <th width="150" class="text-right">{$lang.order_report_non_sale_refund}</th>
        <th width="160" class="text-left">{$lang.order_report_refunded_at}</th>
       </tr>
       <!-- {foreach from=$refund_top_orders item=row name=r key=k} -->
@@ -295,6 +298,7 @@
        <td class="text-center">{$row@iteration}</td>
        <td><a href="{url link='admin.order.show' order_id=$row.order_id}">{$row.order_sn}</a></td>
        <td class="text-right">{$site.currency_base_symbol}{$row.amount|string_format:"%.2f"}</td>
+       <td class="text-right">{$site.currency_base_symbol}{$row.non_sale_amount|string_format:"%.2f"}</td>
        <td>{$row.refunded_at_text}</td>
       </tr>
       <!-- {/foreach} -->

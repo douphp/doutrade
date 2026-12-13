@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Core\Facade;
@@ -17,9 +18,9 @@ namespace Dou\Core\Facade;
 use Dou\Core\Foundation\Auth\AuthManager;
 use Dou\Core\Foundation\Configuration\Config;
 use Dou\Core\Foundation\Module\ModuleModelResolver;
+use Dou\Core\Service\Data\DataService;
 use Dou\Core\Service\Metadata\MetadataValues;
 use Dou\Core\Support\CategoryIds;
-use Dou\Core\Support\Slots;
 use Dou\Core\Support\Str;
 use Dou\Front\Model\Link\Link;
 use Dou\Front\Model\Page\Page;
@@ -211,9 +212,6 @@ class Portal
             return array();
         }
 
-        $parent = language()->langBox($parent, 'data', 'name');
-        $className = isset($parent['name']) ? $parent['name'] : '';
-
         $rows = DB::table('data')
             ->where('theme', $theme)
             ->where('data_group', isset($parent['data_group']) ? $parent['data_group'] : '')
@@ -222,52 +220,7 @@ class Portal
             ->order('sort ASC, id ASC')
             ->select();
 
-        if (!is_array($rows)) {
-            $rows = array();
-        }
-
-        // 分区文本多语言覆盖：整页 ids 一次性预热，避免循环内逐行查询
-        $slotsIds = array();
-        foreach ($rows as $slotsRow) {
-            if (is_array($slotsRow) && isset($slotsRow['id'])) {
-                $slotsIds[] = (int) $slotsRow['id'];
-            }
-        }
-        language()->warmup('data', $slotsIds, 'slots');
-
-        $boxList = array();
-        foreach ($rows as $row) {
-            if (!is_array($row)) {
-                continue;
-            }
-            $row = language()->langBox($row, 'data', 'name, text, link');
-
-            $text = isset($row['text']) ? (string) $row['text'] : '';
-            $textArray = $text === ''
-                ? array()
-                : explode("\n", str_replace(array("\r\n", "\r"), "\n", $text));
-
-            // 分区文本：与 data 读取链路保持同一套覆盖规则
-            $rawSlots = isset($row['slots']) ? $row['slots'] : '';
-            $slots = Slots::merge($rawSlots, language()->langValue($rawSlots, 'data', $row['id'], 'slots'));
-
-            $imageRaw = isset($row['image']) ? $row['image'] : '';
-            $boxList[] = array(
-                'id' => isset($row['id']) ? (int) $row['id'] : 0,
-                'class' => $className,
-                'name' => isset($row['name']) ? $row['name'] : '',
-                'text' => $text,
-                'text_array' => $textArray,
-                'slots' => $slots,
-                'slots_count' => count($slots),
-                'link' => isset($row['link']) ? $row['link'] : '',
-                'file' => $imageRaw,
-                'image' => $imageRaw !== '' ? attachment()->url($imageRaw) : '',
-                'sort' => isset($row['sort']) ? (int) $row['sort'] : 50,
-            );
-        }
-
-        return $boxList;
+        return DataService::formatLegacyBoxes($parent, is_array($rows) ? $rows : array());
     }
 
     /**

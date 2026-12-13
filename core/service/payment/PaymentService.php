@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Core\Service\Payment;
@@ -20,6 +21,7 @@ use Dou\Core\Domain\Payment\PaymentStatus;
 use Dou\Core\Facade\DB;
 use Dou\Core\Infra\Log\Log;
 use Dou\Core\Service\BaseService;
+use Dou\Core\Service\Order\OrderCheckoutOptions;
 use Dou\Core\Service\Order\OrderStatusTransition;
 use Dou\Core\Service\User\UserStatsService;
 use Dou\Core\Service\Wallet\WalletService;
@@ -88,12 +90,16 @@ class PaymentService extends BaseService
      * @param int $expiredAt 0 表示不主动过期（仍可被 reconcile 兜底）
      * @param string $currencyCode 订单币种；空表示基准币历史行为
      * @param mixed $baseAmount 基准币等值金额；null 表示与 amount 相同（基准币订单）
+     * @param array $requestData 渠道下单快照
      * @return array{id:int, payment_sn:string}
      */
-    public function createForOrder($orderId, $orderSn, $gateway, $amount, $expiredAt = 0, $currencyCode = '', $baseAmount = null)
+    public function createForOrder($orderId, $orderSn, $gateway, $amount, $expiredAt = 0, $currencyCode = '', $baseAmount = null, array $requestData = array())
     {
+        if ((string) $gateway === 'wallet') {
+            throw new \InvalidArgumentException('wallet payment disabled');
+        }
         $paymentSn = $this->snGenerator->generate();
-        DB::table('order_payment')->data(array(
+        $data = array(
             'payment_sn' => $paymentSn,
             'order_id' => (int) $orderId,
             'order_sn' => (string) $orderSn,
@@ -104,12 +110,111 @@ class PaymentService extends BaseService
             'status' => PaymentStatus::PENDING,
             'expired_at' => ((int) $expiredAt > 0) ? date('Y-m-d H:i:s', (int) $expiredAt) : null,
             'created_at' => date('Y-m-d H:i:s'),
-        ))->insert();
+        );
+        if ($requestData) {
+            $data['raw_request'] = json_encode($requestData, JSON_UNESCAPED_UNICODE);
+        }
+        if (!DB::table('order_payment')->data($data)->insert()) {
+            throw new \RuntimeException('payment attempt insert failed');
+        }
 
         return array(
             'id' => (int) DB::insertId(),
             'payment_sn' => $paymentSn,
         );
+    }
+
+    /**
+     * 锁定订单并创建或复用同一客户端的支付尝试。
+     *
+     * @param int $userId 会员编号
+     * @param string $orderSn 订单编号
+     * @param string $gateway 支付方式
+     * @param string $client 客户端
+     * @return array|null 支付记录，已付满时 amount 为 0，无有效订单时返回 null
+     */
+    public function prepareAttempt($userId, $orderSn, $gateway, $client)
+    {
+        if ((string) $gateway === 'wallet') {
+            return null;
+        }
+        return DB::transaction(function () use ($userId, $orderSn, $gateway, $client) {
+            $order = DB::table('order')->where('order_sn', (string) $orderSn)
+                ->where('user_id', (int) $userId)->lock('FOR UPDATE')->find();
+            if (!$order || (string) $order['status'] !== OrderStatus::PENDING) {
+                return null;
+            }
+            $remaining = $this->remainingAmount($order, true);
+            if ($remaining <= 0) {
+                return array('amount' => 0.0);
+            }
+            $deadline = OrderCheckoutOptions::payDeadline($order['created_at']);
+            if ($deadline <= time()) {
+                return null;
+            }
+
+            $ctx = currency()->contextForOrder($order);
+            $candidates = (array) DB::table('order_payment')->where('order_id', (int) $order['id'])
+                ->where('gateway', (string) $gateway)->where('status', PaymentStatus::PENDING)
+                ->order('id DESC')->lock('FOR UPDATE')->select();
+            foreach ($candidates as $candidate) {
+                $data = $this->requestData($candidate);
+                if (isset($data['client']) && (string) $data['client'] === $client
+                    && (string) $candidate['currency_code'] === $ctx['code']
+                    && abs((float) $candidate['amount'] - $remaining) < self::AMOUNT_EPSILON
+                    && (!empty($candidate['expired_at']) && strtotime($candidate['expired_at']) > time())) {
+                    $candidate['reused'] = true;
+                    return $candidate;
+                }
+            }
+
+            if (!\Dou\Core\Service\Vip\VipOrderSnapshot::canStartPayment($order)) {
+                return null;
+            }
+
+            $payment = $this->createForOrder(
+                (int) $order['id'], (string) $order['order_sn'], $gateway, $remaining, $deadline,
+                $ctx['code'], currency()->toBase($remaining, $ctx), array('client' => $client)
+            );
+            $payment['amount'] = $remaining;
+            $payment['currency_code'] = $ctx['code'];
+            $payment['expired_at'] = date('Y-m-d H:i:s', $deadline);
+            $payment['reused'] = false;
+            return $payment;
+        });
+    }
+
+    /**
+     * 读取支付尝试中已有的下单信息。
+     *
+     * @param array $payment 支付记录
+     * @return array 下单快照
+     */
+    public function requestData(array $payment)
+    {
+        $data = isset($payment['raw_request']) ? json_decode((string) $payment['raw_request'], true) : null;
+        return is_array($data) ? $data : array();
+    }
+
+    /**
+     * 写入渠道下单信息，保留已存在的客户端及交易绑定。
+     *
+     * @param string $paymentSn 支付流水号
+     * @param array $details 新增下单字段
+     * @return bool 是否已保存
+     */
+    public function saveRequestData($paymentSn, array $details)
+    {
+        return DB::transaction(function () use ($paymentSn, $details) {
+            $payment = DB::table('order_payment')->where('payment_sn', $paymentSn)->lock('FOR UPDATE')->find();
+            if (!$payment || (string) $payment['status'] !== PaymentStatus::PENDING) {
+                return false;
+            }
+            $data = $this->requestData($payment);
+            return DB::table('order_payment')->where('id', (int) $payment['id'])->data(array(
+                'raw_request' => json_encode($data + $details, JSON_UNESCAPED_UNICODE),
+            ))->update() !== false;
+        });
     }
 
     /**
@@ -186,260 +291,200 @@ class PaymentService extends BaseService
     }
 
     /**
-     * 把 payment 推进到 SUCCEEDED，并把可收款订单推进到 PAID。
+     * 确认支付并按订单剩余应付分配款项，超额或迟到款另登记待退款。
      *
-     * 并发安全：payment / order 均使用 FOR UPDATE 串行化；已成功直接幂等返回。
-     * 金额校验：传入 $paidAmount 时与 payment.amount 比较，防止网关侧金额异常。
-     * 迟到支付：订单已 PAID/COMPLETED/CANCELLED/REFUNDING 等状态时，仍把资金记入台账，
-     * 但不修改订单状态，同时生成 pending 退款单并写 critical 日志。
-     *
-     * @param string $paymentSn
+     * @param string $paymentSn 支付流水号
      * @param string $transactionId 第三方网关流水号
-     * @param string $rawCallback 第三方回调原文，留底用
-     * @param mixed $paidAmount 网关实际支付金额；null 表示调用方不提供
-     * @param string $currency 网关币种（留痕）
-     * @return bool true=成功推进/已成功/已登记迟到支付；false=参数不合法 / 金额不符 / 状态机拒绝
+     * @param string $rawCallback 渠道回调原文
+     * @param mixed $paidAmount 网关实际支付金额，人工确认时为空
+     * @param string $currency 网关币种
+     * @param string $operatorType 操作人类型
+     * @param int $operatorId 操作人编号
+     * @param string $reason 收款确认说明
+     * @return bool 核验与入账是否完成
      */
-    public function markSucceeded($paymentSn, $transactionId, $rawCallback = '', $paidAmount = null, $currency = '')
+    public function markSucceeded($paymentSn, $transactionId, $rawCallback = '', $paidAmount = null, $currency = '', $operatorType = 'webhook', $operatorId = 0, $reason = '')
     {
         $payment = $this->findBySn($paymentSn);
         if (!$payment) {
-            $this->logError('payment not found for markSucceeded', array('payment_sn' => $paymentSn));
+            Log::orderEvent('payment_rejected', array('payment_sn' => $paymentSn, 'reason' => 'payment_not_found'), 'warning');
             return false;
         }
 
-        $paymentId = (int) $payment['id'];
         $orderId = (int) $payment['order_id'];
         $orderSn = (string) $payment['order_sn'];
-
-        // 币种一致性：回调币种与支付腿快照不一致时拒绝，避免错币入账
-        $paymentCurrency = isset($payment['currency_code']) ? strtoupper(trim((string) $payment['currency_code'])) : '';
+        $gateway = (string) $payment['gateway'];
+        $context = array('order_sn' => $orderSn, 'payment_sn' => $paymentSn, 'gateway' => $gateway);
+        $transactionId = (string) $transactionId;
+        $paymentCurrency = strtoupper(trim((string) $payment['currency_code']));
         $gatewayCurrency = strtoupper(trim((string) $currency));
-        if ($paymentCurrency !== '' && $gatewayCurrency !== '' && $paymentCurrency !== $gatewayCurrency) {
-            $this->logCritical('payment currency mismatch', array(
-                'payment_sn' => (string) $paymentSn,
-                'order_sn' => $orderSn,
-                'expected_currency' => $paymentCurrency,
-                'paid_currency' => $gatewayCurrency,
-            ));
+        $manualPayment = in_array($gateway, array('offlinepay', 'cod'), true);
+        if ((!$manualPayment && ($transactionId === '' || $paidAmount === null || $gatewayCurrency === ''))
+            || ($gatewayCurrency !== '' && $paymentCurrency !== '' && $paymentCurrency !== $gatewayCurrency)
+            || ($paidAmount !== null && (!is_numeric($paidAmount) || !is_finite((float) $paidAmount)
+                || abs(round((float) $paidAmount, 2) - (float) $payment['amount']) > self::AMOUNT_EPSILON))) {
+            Log::orderEvent('payment_rejected', $context + array('reason' => 'amount_or_currency_mismatch'), 'warning');
             return false;
         }
 
-        // 已成功：另一支付腿可能后到，仅尝试收尾（自愈），不重复落库 / 不重复累计 gateway_paid
-        if ((string) $payment['status'] === PaymentStatus::SUCCEEDED) {
-            $this->settleWalletThenFinalize($orderSn);
-            return true;
-        }
-        if (!PaymentStatus::canTransit($payment['status'], PaymentStatus::SUCCEEDED)) {
-            $this->logError('illegal payment transition: ' . $payment['status'] . ' -> succeeded', array(
-                'payment_sn' => (string) $paymentSn,
-            ));
-            return false;
-        }
-
-        if ($paidAmount !== null) {
-            $expected = round((float) $payment['amount'], 2);
-            $actual = round((float) $paidAmount, 2);
-            if (abs($expected - $actual) > self::AMOUNT_EPSILON) {
-                $this->logCritical('payment amount mismatch', array(
-                    'payment_sn' => (string) $paymentSn,
-                    'order_sn' => $orderSn,
-                    'expected' => $expected,
-                    'paid' => $actual,
-                    'currency' => (string) $currency,
-                ));
-                return false;
-            }
-        }
-
-        $normal = false;
-        $orderStatus = '';
         try {
-            DB::beginTransaction();
+            $result = DB::transaction(function () use ($payment, $orderId, $orderSn, $gateway, $transactionId, $rawCallback, $operatorType, $manualPayment) {
+                $order = DB::table('order')->where('id', $orderId)->lock('FOR UPDATE')->find();
+                $locked = DB::table('order_payment')->where('id', (int) $payment['id'])->lock('FOR UPDATE')->find();
+                if (!$order || !$locked
+                    || (!empty($locked['transaction_id']) && (string) $locked['transaction_id'] !== $transactionId)) {
+                    return false;
+                }
+                $status = (string) $order['status'];
+                $paymentStatus = (string) $locked['status'];
+                if (in_array($paymentStatus, array(PaymentStatus::SUCCEEDED, PaymentStatus::PARTIAL_REFUNDED, PaymentStatus::REFUNDED), true)) {
+                    return array('duplicate' => true, 'finalize' => in_array($status, array(OrderStatus::PENDING, OrderStatus::AWAITING_CONFIRMATION), true)
+                        && $this->remainingAmount($order, true) <= 0);
+                }
+                if (!PaymentStatus::canTransit($paymentStatus, PaymentStatus::SUCCEEDED)) {
+                    return false;
+                }
 
-            $lockedPayment = DB::table('order_payment')->where('id', $paymentId)->lock('FOR UPDATE')->find();
-            if (!$lockedPayment) {
-                DB::rollback();
-                return false;
-            }
-            if ((string) $lockedPayment['status'] === PaymentStatus::SUCCEEDED) {
-                DB::commit();
-                $this->settleWalletThenFinalize($orderSn);
-                return true;
-            }
-            if (!PaymentStatus::canTransit($lockedPayment['status'], PaymentStatus::SUCCEEDED)) {
-                DB::rollback();
-                $this->logError('illegal payment transition: ' . $lockedPayment['status'] . ' -> succeeded', array(
-                    'payment_sn' => (string) $paymentSn,
-                ));
-                return false;
-            }
+                if ($manualPayment && ($paymentStatus !== PaymentStatus::PENDING || $status !== OrderStatus::AWAITING_CONFIRMATION
+                    || (string) $order['pay_id'] !== $gateway || !in_array($operatorType, array('admin', 'work'), true)
+                    || ($gateway === 'offlinepay' && empty($locked['pay_evidence']))
+                    || ($gateway === 'cod' && (!OrderPolicy::canUseCod($order['module']) || empty($order['shipped_at']))))) {
+                    return false;
+                }
 
-            $order = DB::table('order')->where('id', $orderId)->lock('FOR UPDATE')->find();
-            if (!$order) {
-                DB::rollback();
-                return false;
-            }
-            $orderStatus = (string) $order['status'];
-            if ((string) $lockedPayment['gateway'] === 'cod' && !OrderPolicy::canUseCod($order['module'])) {
-                DB::rollback();
-                return false;
-            }
-            $normal = ($orderStatus === OrderStatus::PENDING || $orderStatus === OrderStatus::AWAITING_CONFIRMATION);
+                $receivable = $status === OrderStatus::PENDING
+                    || ($status === OrderStatus::AWAITING_CONFIRMATION && ($manualPayment || (string) $order['pay_id'] !== 'cod'));
+                $amount = round((float) $locked['amount'], 2);
+                $remaining = $this->remainingAmount($order, true);
+                $accepted = $receivable ? min($amount, $remaining) : 0.0;
+                $surplus = round($amount - $accepted, 2);
+                $data = array(
+                    'status' => PaymentStatus::SUCCEEDED,
+                    'transaction_id' => $transactionId === '' ? null : $transactionId,
+                    'paid_at' => date('Y-m-d H:i:s'),
+                );
+                if ((string) $rawCallback !== '') {
+                    $data['raw_callback'] = (string) $rawCallback;
+                }
 
-            $data = array(
-                'status' => PaymentStatus::SUCCEEDED,
-                'transaction_id' => ((string) $transactionId === '') ? null : (string) $transactionId,
-                'paid_at' => date('Y-m-d H:i:s'),
-            );
-            if ((string) $rawCallback !== '') {
-                $data['raw_callback'] = (string) $rawCallback;
-            }
-            $paymentUpdated = DB::table('order_payment')
-                ->where('id', $paymentId)
-                ->data($data)
-                ->update();
-            if ($paymentUpdated === false) {
-                throw new \RuntimeException('payment confirmation write failed');
-            }
+                if (DB::table('order_payment')->where('id', (int) $locked['id'])->data($data)->update() === false) {
+                    throw new \RuntimeException('payment confirmation write failed');
+                }
+                $base = isset($locked['base_amount']) && (float) $locked['base_amount'] > 0
+                    ? (float) $locked['base_amount']
+                    : currency()->toBase($amount, currency()->contextForOrder($order));
+                if (DB::table('order')->where('id', $orderId)->exp('gateway_paid', '+', $base) === false) {
+                    throw new \RuntimeException('payment order total write failed');
+                }
+                if ($accepted > 0 && DB::table('order')->where('id', $orderId)->data(array('pay_id' => $gateway))->update() === false) {
+                    throw new \RuntimeException('payment method write failed');
+                }
+                if ($surplus > self::AMOUNT_EPSILON
+                    && $this->createRefundRequest($orderId, $orderSn, (int) $locked['id'], $gateway, $surplus, $receivable ? 'overpaid' : 'late_payment_' . $status) === '') {
+                    throw new \RuntimeException('payment surplus refund insert failed');
+                }
 
-            // 累计网关已付金额（混合支付 / 多次网关重试的汇总，退款拆分按此分账）
-            // gateway_paid 为基准币快照：外币支付腿按落库时的 base_amount 累计，缺省按订单快照换算
-            $gatewayPaidBase = isset($lockedPayment['base_amount']) && (float) $lockedPayment['base_amount'] > 0
-                ? (float) $lockedPayment['base_amount']
-                : currency()->toBase((float) $lockedPayment['amount'], currency()->contextForOrder($order));
-            $orderUpdated = DB::table('order')
-                ->where('id', $orderId)
-                ->exp('gateway_paid', '+', $gatewayPaidBase);
-            if ($orderUpdated === false) {
-                throw new \RuntimeException('payment order total write failed');
-            }
-
-            DB::commit();
+                return array(
+                    'duplicate' => false,
+                    'finalize' => $receivable && $accepted + self::AMOUNT_EPSILON >= $remaining,
+                    'surplus' => $surplus,
+                );
+            });
         } catch (\Exception $e) {
-            DB::rollback();
-            $this->logError('markSucceeded exception: ' . $e->getMessage(), array(
-                'payment_sn' => (string) $paymentSn,
-                'order_sn' => $orderSn,
-            ));
+            Log::orderEvent('payment_deferred', $context + array('reason' => 'capture_write_failed'), 'error');
             return false;
         } catch (\Throwable $e) {
-            DB::rollback();
-            $this->logError('markSucceeded error: ' . $e->getMessage(), array('payment_sn' => (string) $paymentSn));
+            Log::orderEvent('payment_deferred', $context + array('reason' => 'capture_write_failed'), 'error');
             return false;
         }
 
-        if ($normal) {
-            // 网关腿已成功：先结算待结算钱包腿（混合支付的余额意向），再判断是否付满
-            return $this->settleWalletThenFinalize($orderSn);
+        if (!$result) {
+            Log::orderEvent('payment_rejected', $context + array('reason' => 'payment_or_order_state'), 'warning');
+            return false;
         }
-
-        // 订单已付款 / 已取消 / 退款中等：资金已到账，保留成功腿并登记待退款
-        $this->createRefundRequest($orderId, $orderSn, $paymentId, (string) $lockedPayment['gateway'], (float) $lockedPayment['amount'], 'late_payment_' . $orderStatus);
-        $this->logCritical('late payment captured for non-payable order', array(
-            'payment_sn' => (string) $paymentSn,
-            'order_sn' => $orderSn,
-            'order_status' => $orderStatus,
-            'amount' => (float) $lockedPayment['amount'],
-            'currency' => (string) $currency,
-        ));
+        if (!$result['duplicate']) {
+            Log::orderEvent('payment_confirmed', $context + array('operator_type' => $operatorType, 'operator_id' => $operatorId));
+            if ($result['surplus'] > self::AMOUNT_EPSILON) {
+                Log::orderEvent('payment_surplus', $context + array('amount' => $result['surplus']), 'warning');
+            }
+        }
+        if ($result['finalize'] && !$this->tryFinalizeOrder($orderSn, $operatorType, $operatorId, $reason)) {
+            Log::orderEvent('payment_deferred', $context + array('reason' => 'order_finalize_failed'), 'error');
+            return false;
+        }
 
         return true;
     }
 
     /**
-     * 尝试把订单推进到 PAID：当订单全部成功支付腿（网关 + 钱包）金额累计覆盖
-     * order_amount 时触发 changeStatus(PAID)。混合支付两腿可任意先后到达，每腿
-     * 成功后都调用本方法，凑满才收尾，未满保持 PENDING（部分支付）。
+     * 计算订单应付余额，排除作为异常资金登记的退款金额。
      *
-     * 幂等：订单已 PAID/COMPLETED 直接返回 true；非可收款状态返回 false。
-     *
-     * @param string $orderSn
-     * @return bool true=已收尾或已是付款终态；false=未付满 / 订单不可收款 / 推进失败
+     * @param array $order 订单记录
+     * @param bool $currentRead 是否读取锁内最新数据
+     * @return float 订单币种下的剩余应付
      */
-    public function tryFinalizeOrder($orderSn)
+    public function remainingAmount(array $order, $currentRead = false)
     {
-        $orderSn = (string) $orderSn;
-        if ($orderSn === '') {
-            return false;
-        }
-
-        $order = DB::table('order')->where('order_sn', $orderSn)->find();
-        if (!$order) {
-            return false;
-        }
-
-        $status = (string) $order['status'];
-        if ($status === OrderStatus::PAID || $status === OrderStatus::COMPLETED) {
-            return true;
-        }
-        if ($status !== OrderStatus::PENDING && $status !== OrderStatus::AWAITING_CONFIRMATION) {
-            return false;
-        }
-
         $orderId = $this->resolveOrderId($order);
-        $paid = (float) DB::table('order_payment')
-            ->where('order_id', $orderId)
-            ->where('status', PaymentStatus::SUCCEEDED)
-            ->sum('amount');
-        // 应付按订单币口径：新订单取 currency_order_amount，旧订单回退 order_amount
-        $orderAmount = currency()->orderAmount($order);
-        if ($paid + self::AMOUNT_EPSILON < $orderAmount) {
-            return false;
-        }
-
-        // 多次支付尝试 / 并行回调导致的超额收款：登记一笔待退款，避免静默多收
-        if ($paid > $orderAmount + self::AMOUNT_EPSILON) {
-            $this->createRefundRequest(
-                $orderId,
-                $orderSn,
-                0,
-                'overpay',
-                round($paid - $orderAmount, 2),
-                'overpaid'
-            );
-            $this->logCritical('order overpaid', array(
-                'order_sn' => $orderSn,
-                'paid' => round($paid, 2),
-                'order_amount' => $orderAmount,
-            ));
-        }
-
-        if ((string) $order['pay_id'] === '' && $orderId > 0) {
-            $legs = (array) DB::table('order_payment')
-                ->where('order_id', $orderId)
-                ->where('status', PaymentStatus::SUCCEEDED)
-                ->select();
-            if (!empty($legs)) {
-                $allWallet = true;
-                foreach ($legs as $leg) {
-                    if ((string) $leg['gateway'] !== 'wallet') {
-                        $allWallet = false;
-                        break;
-                    }
-                }
-                if ($allWallet) {
-                    DB::table('order')->where('id', $orderId)->data(array('pay_id' => 'wallet'))->update();
-                }
+        $payments = DB::table('order_payment')->where('order_id', $orderId)
+            ->whereIn('status', array(PaymentStatus::SUCCEEDED, PaymentStatus::PARTIAL_REFUNDED, PaymentStatus::REFUNDED));
+        $exceptions = DB::table('order_refund')->where('order_id', $orderId)->where('aftersale_id', 0);
+        if ($currentRead) {
+            $paid = 0.0;
+            foreach ((array) $payments->field('amount')->lock('FOR UPDATE')->select() as $row) {
+                $paid += (float) $row['amount'];
             }
+            foreach ((array) $exceptions->field('amount')->lock('FOR UPDATE')->select() as $row) {
+                $paid -= (float) $row['amount'];
+            }
+        } else {
+            $paid = (float) $payments->sum('amount') - (float) $exceptions->sum('amount');
         }
+        return max(0, round(currency()->orderAmount($order) - max(0, $paid), 2));
+    }
 
-        $this->orderStatusTransition->changeStatus($orderSn, OrderStatus::PAID);
-
-        $currentStatus = (string) DB::table('order')->where('order_sn', $orderSn)->value('status');
-        if ($currentStatus !== OrderStatus::PAID && $currentStatus !== OrderStatus::COMPLETED) {
-            $this->logError('order not advanced after changeStatus', array(
-                'order_sn' => $orderSn,
-                'order_status' => $currentStatus,
-            ));
+    /**
+     * 订单实收到账后推进状态，失败时保留支付流水供对账重试。
+     *
+     * @param string $orderSn 订单编号
+     * @param string $operatorType 操作人类型
+     * @param int $operatorId 操作人编号
+     * @param string $reason 支付确认说明
+     * @return bool 是否已经完成付款收尾
+     */
+    public function tryFinalizeOrder($orderSn, $operatorType = 'system', $operatorId = 0, $reason = '')
+    {
+        $effects = array();
+        try {
+            $finalized = DB::transaction(function () use ($orderSn, $operatorType, $operatorId, $reason, &$effects) {
+                $order = DB::table('order')->where('order_sn', (string) $orderSn)->lock('FOR UPDATE')->find();
+                if (!$order) {
+                    return false;
+                }
+                $status = (string) $order['status'];
+                if (in_array($status, array(OrderStatus::PAID, OrderStatus::COMPLETED), true)) {
+                    return true;
+                }
+                $allowedFrom = array(OrderStatus::PENDING, OrderStatus::AWAITING_CONFIRMATION);
+                if (!in_array($status, $allowedFrom, true) || $this->remainingAmount($order, true) > 0) {
+                    return false;
+                }
+                if (!$this->orderStatusTransition->changeStatus($orderSn, OrderStatus::PAID, $operatorType, $operatorId, '', $reason, $effects, $allowedFrom)) {
+                    return false;
+                }
+                $this->closePendingForOrder($orderSn, 'order finalized');
+                return true;
+            });
+        } catch (\Exception $e) {
+            return false;
+        } catch (\Throwable $e) {
             return false;
         }
 
-        // 订单已收尾：关闭其它仍 pending 的支付尝试，避免持续挂起；迟到成功会走
-        // markSucceeded 的迟到分支登记退款（PaymentStatus 已允许 closed/failed -> succeeded）。
-        $this->closePendingForOrder($orderSn, 'order finalized');
-
-        return true;
+        foreach ($effects as $effect) {
+            $effect();
+        }
+        return $finalized;
     }
 
     /**
@@ -473,10 +518,11 @@ class PaymentService extends BaseService
                     $closed++;
                 }
             } catch (\Exception $e) {
-                $this->logError('close pending payment failed: ' . $e->getMessage(), array(
+                Log::orderEvent('payment_deferred', array(
                     'payment_sn' => (string) $row['payment_sn'],
                     'order_sn' => $orderSn,
-                ));
+                    'reason' => 'pending_close_failed',
+                ), 'error');
             }
         }
 
@@ -513,10 +559,11 @@ class PaymentService extends BaseService
                     $closed++;
                 }
             } catch (\Exception $e) {
-                $this->logError('close pending wallet intent failed: ' . $e->getMessage(), array(
+                Log::orderEvent('payment_deferred', array(
                     'payment_sn' => (string) $row['payment_sn'],
                     'order_sn' => $orderSn,
-                ));
+                    'reason' => 'wallet_intent_close_failed',
+                ), 'error');
             }
         }
 
@@ -524,266 +571,126 @@ class PaymentService extends BaseService
     }
 
     /**
-     * 取消订单时为已成功的网关腿登记待退款（钱包腿由 refundWalletPaymentOnCancel 处理）。
+     * 已取消订单中已实际收到的网关资金登记待退款。
      *
-     * @param string $orderSn
-     * @param string $reason
-     * @return int 登记数量
+     * @param string $orderSn 订单编号
+     * @param string $reason 取消原因
+     * @return int 新登记的退款笔数
      */
     public function refundCapturedLegsOnCancel($orderSn, $reason = '')
     {
-        $orderSn = (string) $orderSn;
-        if ($orderSn === '') {
-            return 0;
-        }
-        $order = DB::table('order')->where('order_sn', $orderSn)->find();
-        if (!$order) {
-            return 0;
-        }
-        $orderId = $this->resolveOrderId($order);
-        if ($orderId <= 0) {
-            return 0;
-        }
-
-        $count = 0;
-        $legs = DB::table('order_payment')
-            ->where('order_id', $orderId)
-            ->where('gateway', '<>', 'wallet')
-            ->where('status', PaymentStatus::SUCCEEDED)
-            ->select();
-        foreach ((array) $legs as $leg) {
-            $refundSn = $this->createRefundRequest(
-                $orderId,
-                $orderSn,
-                (int) $leg['id'],
-                (string) $leg['gateway'],
-                (float) $leg['amount'],
-                'cancel_' . (string) $reason
-            );
-            if ($refundSn !== '') {
-                $count++;
-            }
-        }
-
-        return $count;
+        return $this->refundCancelledPayments($orderSn, $reason, false);
     }
 
     /**
-     * 登记一笔待退款（迟到支付 / 超额支付），按支付腿或订单+渠道去重。
+     * 退回已取消订单的已支付储值。
      *
-     * @param int $orderId
-     * @param string $orderSn
-     * @param int $paymentId 0 表示订单级退款（如超额支付）
-     * @param string $channel
-     * @param mixed $amount
-     * @param string $reason
-     * @return string refund_sn；未创建返回空串
+     * @param string $orderSn 订单编号
+     * @return int 新登记的退款笔数
      */
-    private function createRefundRequest($orderId, $orderSn, $paymentId, $channel, $amount, $reason)
+    public function refundWalletPaymentOnCancel($orderSn)
+    {
+        return $this->refundCancelledPayments($orderSn, 'wallet', true);
+    }
+
+    /**
+     * 按原支付流水处理取消后的剩余资金。
+     *
+     * @param string $orderSn 订单编号
+     * @param string $reason 取消原因
+     * @param bool $wallet 是否处理储值退回
+     * @return int 新登记的退款笔数
+     */
+    private function refundCancelledPayments($orderSn, $reason, $wallet)
+    {
+        return DB::transaction(function () use ($orderSn, $reason, $wallet) {
+            $order = DB::table('order')->where('order_sn', (string) $orderSn)->lock('FOR UPDATE')->find();
+            if (!$order || (string) $order['status'] !== OrderStatus::CANCELLED) {
+                return 0;
+            }
+            $orderId = (int) $order['id'];
+            $legs = (array) DB::table('order_payment')->where('order_id', $orderId)
+                ->where('gateway', $wallet ? '=' : '<>', 'wallet')
+                ->whereIn('status', array(PaymentStatus::SUCCEEDED, PaymentStatus::PARTIAL_REFUNDED))
+                ->order('id ASC')->lock('FOR UPDATE')->select();
+            $count = 0;
+            foreach ($legs as $leg) {
+                $paymentId = (int) $leg['id'];
+                $reserved = (float) DB::table('order_refund')->where('order_payment_id', $paymentId)
+                    ->whereIn('status', array('pending', 'succeeded'))->sum('amount');
+                $amount = round((float) $leg['amount'] - $reserved, 2);
+                if ($amount <= 0) {
+                    continue;
+                }
+
+                $status = $wallet ? 'succeeded' : 'pending';
+                if ($wallet) {
+                    $userId = (int) $order['user_id'];
+                    if (!$this->wallet->createMoney($userId, 'user', $userId, 'order_refund', $amount, $orderSn, 0, 'order_refund', 0, '', '')) {
+                        throw new \RuntimeException('wallet refund failed');
+                    }
+                }
+                if ($this->createRefundRequest($orderId, $orderSn, $paymentId, (string) $leg['gateway'], $amount, 'cancel_' . $reason, $status) === '') {
+                    throw new \RuntimeException('cancel refund insert failed');
+                }
+                if ($wallet && DB::table('order_payment')->where('id', $paymentId)
+                    ->data(array('status' => PaymentStatus::REFUNDED))->update() === false) {
+                    throw new \RuntimeException('cancel wallet payment update failed');
+                }
+                $count++;
+            }
+            if ($wallet && $count > 0 && DB::table('order')->where('id', $orderId)->data(array('wallet_paid' => 0))->update() === false) {
+                throw new \RuntimeException('wallet paid amount update failed');
+            }
+
+            return $count;
+        });
+    }
+
+    /**
+     * 登记一笔非售后退款，调用方已锁定订单和对应支付流水。
+     *
+     * @param int $orderId 订单编号
+     * @param string $orderSn 订单流水号
+     * @param int $paymentId 支付记录编号
+     * @param string $channel 原收款渠道
+     * @param mixed $amount 退款金额
+     * @param string $reason 登记原因
+     * @param string $status 退款状态
+     * @return string 退款流水号，写入失败时为空
+     */
+    private function createRefundRequest($orderId, $orderSn, $paymentId, $channel, $amount, $reason, $status = 'pending')
     {
         $amount = round((float) $amount, 2);
         if ($amount <= self::AMOUNT_EPSILON) {
             return '';
         }
 
-        try {
-            $query = DB::table('order_refund')
-                ->where('order_id', (int) $orderId)
-                ->where('status', 'IN', array('pending', 'succeeded'));
-            if ((int) $paymentId > 0) {
-                $query->where('order_payment_id', (int) $paymentId);
-            } else {
-                $query->where('channel', (string) $channel);
-            }
-            if ($query->exists()) {
-                return '';
-            }
-
+        $refundSn = $this->snGenerator->generate();
+        for ($attempt = 0; $attempt < 5 && DB::table('order_refund')->where('refund_sn', $refundSn)->exists(); $attempt++) {
             $refundSn = $this->snGenerator->generate();
-            $attempts = 0;
-            while (DB::table('order_refund')->where('refund_sn', $refundSn)->exists() && $attempts < 5) {
-                $refundSn = $this->snGenerator->generate();
-                $attempts++;
-            }
-
-            $order = DB::table('order')->where('id', (int) $orderId)->find();
-            $ctx = currency()->contextForOrder($order);
-            DB::table('order_refund')->data(array(
-                'refund_sn' => $refundSn,
-                'order_id' => (int) $orderId,
-                'aftersale_id' => 0,
-                'order_payment_id' => (int) $paymentId,
-                'channel' => (string) $channel,
-                'currency_code' => $ctx['code'],
-                'currency_rate' => $ctx['rate'],
-                'currency_decimal' => $ctx['decimals'],
-                'amount' => $amount,
-                'base_amount' => currency()->toBase($amount, $ctx),
-                'status' => 'pending',
-                'raw_callback' => (string) $reason,
-                'created_at' => date('Y-m-d H:i:s'),
-            ))->insert();
-
-            return $refundSn;
-        } catch (\Exception $e) {
-            $this->logCritical('create refund request failed: ' . $e->getMessage(), array(
-                'order_id' => (int) $orderId,
-                'order_sn' => (string) $orderSn,
-                'payment_id' => (int) $paymentId,
-                'amount' => $amount,
-            ));
-            return '';
         }
-    }
+        $order = DB::table('order')->where('id', (int) $orderId)->find();
+        $ctx = currency()->contextForOrder($order);
+        $now = date('Y-m-d H:i:s');
+        $inserted = DB::table('order_refund')->data(array(
+            'refund_sn' => $refundSn,
+            'order_id' => (int) $orderId,
+            'aftersale_id' => 0,
+            'order_payment_id' => (int) $paymentId,
+            'channel' => (string) $channel,
+            'currency_code' => $ctx['code'],
+            'currency_rate' => $ctx['rate'],
+            'currency_decimal' => $ctx['decimals'],
+            'amount' => $amount,
+            'base_amount' => currency()->toBase($amount, $ctx),
+            'status' => $status,
+            'raw_callback' => (string) $reason,
+            'refunded_at' => $status === 'succeeded' ? $now : null,
+            'created_at' => $now,
+        ))->insert();
 
-    /** 购物余额支付已移除；所有调用均拒绝，不扣款也不生成支付记录。 */
-    public function markSucceededByWallet($orderSn, $userId, $amount)
-    {
-        // 储值卡仅支持线下消费，服务层禁止新余额支付。
-        return false;
-    }
-
-    /** 购物余额抵扣已移除；不再登记待结算意向。 */
-    public function applyPendingWalletLeg($orderSn, $userId, $amount)
-    {
-        return 0.0;
-    }
-
-    /** 关闭未结算余额意向，不扣款；返回金额恒为零。 */
-    public function settlePendingWalletLegs($orderSn)
-    {
-        $orderSn = (string) $orderSn;
-        if ($orderSn === '') {
-            return 0.0;
-        }
-
-        $legs = (array) DB::table('order_payment')
-            ->where('order_sn', $orderSn)
-            ->where('gateway', 'wallet')
-            ->where('status', PaymentStatus::PENDING)
-            ->order('id ASC')
-            ->select();
-        if (empty($legs)) {
-            return 0.0;
-        }
-
-        $settled = 0.0;
-        // 正常只有一条意向腿（重复提交会复用），上限兜底异常数据
-        foreach (array_slice($legs, 0, 5) as $leg) {
-            $settled = round($settled + $this->settleWalletLeg($leg), 2);
-        }
-
-        return $settled;
-    }
-
-    /** 关闭余额意向，禁止将其结算为新的购物扣款。 */
-    private function settleWalletLeg(array $leg)
-    {
-        // 旧意向尚未扣款，关闭后重新支付剩余应付。
-        $this->markClosed((string) $leg['payment_sn'], 'wallet payment disabled');
-        return 0.0;
-    }
-
-    /**
-     * 结算待结算钱包腿并尝试收尾订单（网关腿成功后的统一收尾入口）。
-     *
-     * @param string $orderSn
-     * @return bool 同 {@see tryFinalizeOrder()}
-     */
-    private function settleWalletThenFinalize($orderSn)
-    {
-        $this->settlePendingWalletLegs($orderSn);
-
-        return $this->tryFinalizeOrder($orderSn);
-    }
-
-    /**
-     * 取消 / 超时订单时退回已扣的钱包余额腿。
-     *
-     * 仅处理 gateway='wallet' 且 status=SUCCEEDED 的腿：逐腿原额退回会员余额
-     * （createMoney 正向），成功后置该腿为 REFUNDED 防重复退款。网关腿在订单 PENDING
-     * 阶段仍是 pending（未成功），由对账关闭、无需在此退款；已 PAID 订单的整单退款属
-     * 售后流程（P1.3 的网关先退、余额后退），不走本方法。
-     *
-     * @param string $orderSn
-     * @return int 实际退回的钱包腿数量
-     */
-    public function refundWalletPaymentOnCancel($orderSn)
-    {
-        $orderSn = (string) $orderSn;
-        if ($orderSn === '') {
-            return 0;
-        }
-        $order = DB::table('order')->where('order_sn', $orderSn)->find();
-        if (!$order) {
-            return 0;
-        }
-        $userId = (int) $order['user_id'];
-
-        $legs = DB::table('order_payment')
-            ->where('order_sn', $orderSn)
-            ->where('gateway', 'wallet')
-            ->where('status', PaymentStatus::SUCCEEDED)
-            ->select();
-
-        $refunded = 0;
-        foreach ((array) $legs as $leg) {
-            $amount = round((float) $leg['amount'], 2);
-            if ($amount <= 0) {
-                continue;
-            }
-            try {
-                DB::beginTransaction();
-
-                $lockedStatus = (string) DB::table('order_payment')
-                    ->where('id', (int) $leg['id'])
-                    ->lock('FOR UPDATE')
-                    ->value('status');
-                if ($lockedStatus !== PaymentStatus::SUCCEEDED) {
-                    DB::rollback();
-                    continue;
-                }
-
-                $ok = $this->wallet->createMoney($userId, 'user', $userId, 'order_refund', $amount, $orderSn, 0, 'order_refund', 0, '', '');
-                if (!$ok) {
-                    DB::rollback();
-                    $this->logError('wallet refund failed', array(
-                        'order_sn' => $orderSn,
-                        'payment_sn' => (string) $leg['payment_sn'],
-                    ));
-                    continue;
-                }
-
-                if (DB::table('order_payment')
-                    ->where('id', (int) $leg['id'])
-                    ->data(array('status' => PaymentStatus::REFUNDED))
-                    ->update() === false
-                ) {
-                    throw new \Exception('wallet refund leg update failed');
-                }
-
-                DB::commit();
-                $refunded++;
-            } catch (\Exception $e) {
-                DB::rollback();
-                $this->logError('wallet refund exception: ' . $e->getMessage(), array(
-                    'order_sn' => $orderSn,
-                ));
-            }
-        }
-
-        if ($refunded > 0) {
-            // 以仍成功的钱包腿重新校准快照，避免部分退款后 wallet_paid 虚高
-            $stillPaid = round((float) DB::table('order_payment')
-                ->where('order_sn', $orderSn)
-                ->where('gateway', 'wallet')
-                ->where('status', PaymentStatus::SUCCEEDED)
-                ->sum('amount'), 2);
-            if (DB::table('order')->where('order_sn', $orderSn)->data(array('wallet_paid' => $stillPaid))->update() === false) {
-                $this->logError('wallet_paid cancel recalibration failed', array('order_sn' => $orderSn));
-            }
-        }
-        return $refunded;
+        return $inserted ? $refundSn : '';
     }
 
     /**
@@ -804,8 +711,10 @@ class PaymentService extends BaseService
             ->where('order_id', $orderId)
             ->where('status', 'IN', array(PaymentStatus::SUCCEEDED, PaymentStatus::PARTIAL_REFUNDED, PaymentStatus::REFUNDED))
             ->sum('amount');
-        $reserved = (float) DB::table('order_refund')
+        $reserved = (float) DB::table('order_refund')->where('order_id', $orderId)->where('aftersale_id', 0)->sum('amount');
+        $reserved += (float) DB::table('order_refund')
             ->where('order_id', $orderId)
+            ->where('aftersale_id', '>', 0)
             ->where('status', 'IN', array('pending', 'succeeded'))
             ->sum('amount');
         $available = round($totalPaid - $reserved, 2);
@@ -846,10 +755,11 @@ class PaymentService extends BaseService
             return $result;
         }
         if (!OrderPolicy::isRefundable(isset($order['module']) ? $order['module'] : '')) {
-            $this->logError('refund blocked for non-refundable module', array(
+            Log::orderEvent('refund_rejected', array(
                 'order_sn' => $orderSn,
                 'module' => isset($order['module']) ? (string) $order['module'] : '',
-            ));
+                'reason' => 'module_not_refundable',
+            ), 'warning');
             return $result;
         }
         $orderId = $this->resolveOrderId($order);
@@ -929,7 +839,9 @@ class PaymentService extends BaseService
                     ->where('order_payment_id', $legId)
                     ->where('status', 'pending')
                     ->sum('amount'), 2);
-                $legRefundable = round($legAmount - $alreadyRefunded - $pendingRefunded, 2);
+                $failedSurplus = (float) DB::table('order_refund')->where('order_payment_id', $legId)
+                    ->where('aftersale_id', 0)->where('status', 'failed')->sum('amount');
+                $legRefundable = round($legAmount - $alreadyRefunded - $pendingRefunded - $failedSurplus, 2);
                 if ($legRefundable <= self::AMOUNT_EPSILON) {
                     continue;
                 }
@@ -1032,11 +944,12 @@ class PaymentService extends BaseService
             DB::commit();
         } catch (\Exception $e) {
             DB::rollback();
-            $this->logError('refundOrder failed: ' . $e->getMessage(), array(
+            Log::orderEvent('refund_deferred', array(
                 'order_sn' => $orderSn,
                 'amount' => $refundAmount,
                 'aftersale_id' => (int) $aftersaleId,
-            ));
+                'reason' => 'refund_write_failed',
+            ), 'error');
             return array('succeeded_amount' => 0.0, 'pending_amount' => 0.0, 'refund_sns' => array());
         }
 
@@ -1065,39 +978,54 @@ class PaymentService extends BaseService
         try {
             DB::beginTransaction();
 
+            if (!DB::table('order')->where('id', (int) $refund['order_id'])->lock('FOR UPDATE')->find()) {
+                DB::rollback();
+                return 0.0;
+            }
+            $leg = $legId > 0 ? DB::table('order_payment')->where('id', $legId)
+                ->where('order_id', (int) $refund['order_id'])->lock('FOR UPDATE')->find() : null;
             $locked = DB::table('order_refund')
                 ->where('id', (int) $refund['id'])
                 ->lock('FOR UPDATE')
                 ->find();
-            if (!$locked || (string) $locked['status'] !== 'pending') {
+            if (!$locked || (string) $locked['status'] !== 'pending' || ($legId > 0 && !$leg)) {
                 DB::rollback();
                 return 0.0;
             }
             $amount = round((float) $locked['amount'], 2);
 
-            DB::table('order_refund')->where('id', (int) $locked['id'])->data(array(
+            $data = array(
                 'status' => 'succeeded',
-                'raw_callback' => (string) $rawCallback,
                 'refunded_at' => date('Y-m-d H:i:s'),
-            ))->update();
+            );
+            if ((string) $rawCallback !== '') {
+                $data['raw_callback'] = (string) $rawCallback;
+            }
+            if (DB::table('order_refund')->where('id', (int) $locked['id'])->data($data)->update() === false) {
+                throw new \RuntimeException('refund confirmation write failed');
+            }
 
-            if ($legId > 0) {
-                $leg = DB::table('order_payment')->where('id', $legId)->find();
-                if ($leg) {
-                    $legAmount = round((float) $leg['amount'], 2);
-                    $refundedSum = round((float) DB::table('order_refund')
-                        ->where('order_payment_id', $legId)
-                        ->where('status', 'succeeded')
-                        ->sum('amount'), 2);
-                    DB::table('order_payment')->where('id', $legId)->data(array(
-                        'status' => ($refundedSum + self::AMOUNT_EPSILON >= $legAmount) ? PaymentStatus::REFUNDED : PaymentStatus::PARTIAL_REFUNDED,
-                    ))->update();
+            if ($leg) {
+                $refundedSum = 0.0;
+                $rows = (array) DB::table('order_refund')->where('order_payment_id', $legId)
+                    ->where('status', 'succeeded')->lock('FOR UPDATE')->field('amount')->select();
+                foreach ($rows as $row) {
+                    $refundedSum += (float) $row['amount'];
+                }
+                if (DB::table('order_payment')->where('id', $legId)->data(array(
+                    'status' => ($refundedSum + self::AMOUNT_EPSILON >= (float) $leg['amount']) ? PaymentStatus::REFUNDED : PaymentStatus::PARTIAL_REFUNDED,
+                ))->update() === false) {
+                    throw new \RuntimeException('refunded payment write failed');
                 }
             }
             DB::commit();
         } catch (\Exception $e) {
             DB::rollback();
-            $this->logError('markRefundSucceeded exception: ' . $e->getMessage(), array('refund_sn' => $refundSn));
+            Log::orderEvent('refund_deferred', array('refund_sn' => $refundSn, 'reason' => 'confirmation_write_failed'), 'error');
+            return 0.0;
+        } catch (\Throwable $e) {
+            DB::rollback();
+            Log::orderEvent('refund_deferred', array('refund_sn' => $refundSn, 'reason' => 'confirmation_write_failed'), 'error');
             return 0.0;
         }
         return $amount;
@@ -1160,6 +1088,33 @@ class PaymentService extends BaseService
     }
 
     /**
+     * 关闭到期尝试，锁内保护待审核凭证及已选择的货到付款。
+     *
+     * @param string $paymentSn 支付流水号
+     * @return bool 是否已关闭
+     */
+    public function expireAttempt($paymentSn)
+    {
+        $payment = $this->findBySn($paymentSn);
+        if (!$payment) {
+            return false;
+        }
+        return DB::transaction(function () use ($paymentSn, $payment) {
+            $order = DB::table('order')->where('id', (int) $payment['order_id'])->lock('FOR UPDATE')->find();
+            $locked = DB::table('order_payment')->where('id', (int) $payment['id'])->lock('FOR UPDATE')->find();
+            if (!$order || !$locked || (string) $locked['status'] !== PaymentStatus::PENDING) {
+                return false;
+            }
+            $gateway = (string) $locked['gateway'];
+            if (($gateway === 'offlinepay' && !empty($locked['pay_evidence']))
+                || ($gateway === 'cod' && (string) $order['status'] === OrderStatus::AWAITING_CONFIRMATION && (string) $order['pay_id'] === 'cod')) {
+                return false;
+            }
+            return $this->markClosed($paymentSn, 'payment expired');
+        });
+    }
+
+    /**
      * 写入回调原文（不改状态），webhook 多次到达 / 状态未迁移时记录原文。
      *
      * @param string $paymentSn
@@ -1171,11 +1126,11 @@ class PaymentService extends BaseService
         if ((string) $paymentSn === '') {
             return false;
         }
-        DB::table('order_payment')
+        return DB::table('order_payment')
             ->where('payment_sn', $paymentSn)
+            ->where('status', PaymentStatus::PENDING)
             ->data(array('raw_callback' => (string) $rawCallback))
-            ->update();
-        return true;
+            ->update() !== false;
     }
 
     /**
@@ -1190,11 +1145,13 @@ class PaymentService extends BaseService
         if ((string) $paymentSn === '' || (string) $payEvidencePath === '') {
             return false;
         }
-        DB::table('order_payment')
+        $updated = DB::table('order_payment')
             ->where('payment_sn', $paymentSn)
+            ->where('status', PaymentStatus::PENDING)
+            ->where('gateway', 'offlinepay')
             ->data(array('pay_evidence' => (string) $payEvidencePath))
             ->update();
-        return true;
+        return $updated !== false && $updated > 0;
     }
 
     /**
@@ -1252,9 +1209,6 @@ class PaymentService extends BaseService
             return true;
         }
         if (!PaymentStatus::canTransit($payment['status'], $targetStatus)) {
-            $this->logError('illegal payment transition: ' . $payment['status'] . ' -> ' . $targetStatus, array(
-                'payment_sn' => (string) $paymentSn,
-            ));
             return false;
         }
 
@@ -1262,16 +1216,22 @@ class PaymentService extends BaseService
         if ((string) $rawCallback !== '') {
             $data['raw_callback'] = (string) $rawCallback;
         }
-        DB::table('order_payment')
+        $updated = DB::table('order_payment')
             ->where('id', (int) $payment['id'])
+            ->where('status', (string) $payment['status'])
             ->data($data)
             ->update();
-
-        if ($message !== '') {
-            $this->logError('payment marked ' . $targetStatus . ': ' . $message, array(
-                'payment_sn' => (string) $paymentSn,
-            ));
+        if ($updated === false || $updated < 1) {
+            return false;
         }
+
+        Log::orderEvent('payment_status_changed', array(
+            'order_sn' => (string) $payment['order_sn'],
+            'payment_sn' => (string) $paymentSn,
+            'gateway' => (string) $payment['gateway'],
+            'from_status' => (string) $payment['status'],
+            'to_status' => $targetStatus,
+        ));
         return true;
     }
 
@@ -1292,31 +1252,4 @@ class PaymentService extends BaseService
         return 0;
     }
 
-    /**
-     * @param string $message
-     * @param array $payload
-     * @return void
-     */
-    private function logCritical($message, array $payload = array())
-    {
-        Log::critical($message, array(
-            'channel' => 'payment',
-            'module' => 'payment',
-            'payload' => $payload,
-        ));
-    }
-
-    /**
-     * @param string $message
-     * @param array $payload
-     * @return void
-     */
-    private function logError($message, array $payload = array())
-    {
-        Log::error($message, array(
-            'channel' => 'payment',
-            'module' => 'payment',
-            'payload' => $payload,
-        ));
-    }
 }

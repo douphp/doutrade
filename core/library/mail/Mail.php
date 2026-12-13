@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Vendor\Mail;
@@ -62,15 +63,18 @@ class Mail {
      *                                键为整数序号、值为 "level=N 消息" 字符串。
      * @param int $timeout SMTP socket 超时（秒），默认 30；须小于 PHP 的 max_execution_time，
      *                     否则请求会被 PHP 强制中断，前端只能拿到失败而邮件可能已投递。
-     * @return array{success: bool, error: string} success 表示是否发送成功；error 为失败时的错误信息（成功时为空串）。
+     * @return array 发送结果，失败时可能附带配置错误标记或 SMTP 状态码。
      */
     public static function sendMailResult($mailto, $subject = '', $body = '', $altBody = '', &$debugTraces = null, $timeout = 30) {
         if (Config::get('site.mail_service', false)) {
+            if (!Config::get('site.mail_host') || !Config::get('site.mail_username')) {
+                return array('success' => false, 'error' => 'SMTP configuration incomplete', 'configuration_error' => true);
+            }
             $mailFactory = new self();
             $mail = $mailFactory->createMailer();
 
             if (!$mail) {
-                return array('success' => false, 'error' => 'Mailer init failed');
+                return array('success' => false, 'error' => 'Mailer init failed', 'configuration_error' => true);
             }
 
             // 若调用方传入 debugTraces 引用，开启 SMTP 调试采集
@@ -85,14 +89,29 @@ class Mail {
 
             $mail->CharSet = "UTF-8";                              // 设定邮件编码
             $mail->isSMTP();                                      // 设定使用SMTP服务
+
+            $mailPort = (int) Config::get('site.mail_port', 25);      // SMTP服务器的端口号
+            $mailSsl = (bool) Config::get('site.mail_ssl', false);    // 是否使用SSL安全协议
+
+            // 端口与加密方式必须匹配，否则连上了也建不了 SMTP 会话：465 是隐式 SSL 端口，
+            // 明文连接会被服务端直接断开（收不到 220 欢迎语）；587 走 STARTTLS，强制 SSL
+            // 同样握手失败。这里提前拦下这类自相矛盾的配置，避免 PHPMailer 把「服务端
+            // 断连」一路误报成「认证失败」，让人无从排查。
+            if ($mailPort === 465 && !$mailSsl) {
+                return array('success' => false, 'error' => '端口 465 为隐式 SSL 端口，请勾选「使用SSL安全协议」后重试', 'configuration_error' => true);
+            }
+            if ($mailPort === 587 && $mailSsl) {
+                return array('success' => false, 'error' => '端口 587 使用 STARTTLS 加密，请取消勾选「使用SSL安全协议」后重试', 'configuration_error' => true);
+            }
+
             $mail->Host = Config::get('site.mail_host', '');          // SMTP服务器
             $mail->SMTPAuth = true;                               // 启用SMTP验证功能
             $mail->Username = Config::get('site.mail_username', '');  // SMTP服务器用户名
             $mail->Password = Config::get('site.mail_password', '');  // SMTP服务器密码
-            if (Config::get('site.mail_ssl', false)) {
+            if ($mailSsl) {
                 $mail->SMTPSecure = 'ssl';                        // 安全协议，可以注释掉
             }
-            $mail->Port = Config::get('site.mail_port', 25);          // SMTP服务器的端口号
+            $mail->Port = $mailPort;                              // SMTP服务器的端口号
             $mail->Timeout = max(1, (int) $timeout);              // PHPMailer 默认 300s，超过 PHP 执行时限会导致请求被中断
 
             $mail->From = Config::get('site.mail_username', '');      // 发件人地址
@@ -110,7 +129,9 @@ class Mail {
             if ($mail->send()) {
                 return array('success' => true, 'error' => '');
             }
-            return array('success' => false, 'error' => (string) $mail->ErrorInfo);
+            $smtp = $mail->getSMTPInstance()->getError();
+            $smtpCode = isset($smtp['smtp_code']) ? (int) $smtp['smtp_code'] : 0;
+            return array('success' => false, 'error' => (string) $mail->ErrorInfo, 'smtp_code' => $smtpCode);
         }
 
         // 主题 / 发件人名称按 RFC 2047 编码，避免中文等非 ASCII 文本在邮件头里乱码

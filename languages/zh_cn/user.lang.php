@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 // 会员中心
@@ -74,7 +75,7 @@ $_LANG['user_password_reset_btn'] = '重置密码';
 $_LANG['user_password_reset_btn_check'] = '下一步，验证身份';
 $_LANG['user_password_reset_title'] = '密码找回';
 $_LANG['user_password_reset_body_0'] = '您好！<br><br>您正在进行密码找回操作,请点击下面的链接重置您的密码(如无法打开，可以直接复制地址到您的浏览器)：<br><br>';
-$_LANG['user_password_reset_body_1'] = '<br>(此链接有效期为24小时，如果您没有提交密码重置的请求，请忽略这封邮件)<br><br>';
+$_LANG['user_password_reset_body_1'] = '<br>(此链接有效期为1 小时，如果您没有提交密码重置的请求，请忽略这封邮件)<br><br>';
 $_LANG['user_password_mail_success'] = '重置密码的邮件已经发到您的邮箱：';
 $_LANG['user_password_reset_fail'] = '找回密码链接无效或已超过有效期';
 $_LANG['user_password_reset_password'] = '请输入新密码';

@@ -45,11 +45,11 @@
      </view>
      <view class="btnList">
       <text class="btn-mini" data-url="/pages/order/user/show?order_sn={{order.order_sn}}" bindtap="douNavigateTo">{{lang.order_show}}</text>
-      <text class="btn-mini" data-url="/pages/aftersale/aftersale_apply?order_sn={{order.order_sn}}" bindtap="douNavigateTo" wx:if="{{order.if_can_aftersale}}">{{lang.aftersale_btn}}</text>
+      <text class="btn-mini" data-url="/pages/aftersale/aftersale_apply?order_sn={{order.order_sn}}" bindtap="douNavigateTo" wx:if="{{order.if_can_aftersale}}">{{order.whole_cancel ? lang.aftersale_type_cancel_order : lang.aftersale_btn}}</text>
       <block wx:if="{{order.status == 'pending'}}">
        <text class="btn-mini btn-red" data-url="/pages/order/cashier?order_sn={{order.order_sn}}" bindtap="douNavigateTo">{{lang.order_payment_btn}}</text>
-       <text class="btn-mini" data-order_sn="{{order.order_sn}}" bindtap="orderCancel">{{lang.order_cancel}}</text>
       </block>
+      <text class="btn-mini" wx:if="{{order.can_cancel}}" data-order_sn="{{order.order_sn}}" bindtap="orderCancel">{{lang.order_cancel}}</text>
      </view>
     </view>
    </view>

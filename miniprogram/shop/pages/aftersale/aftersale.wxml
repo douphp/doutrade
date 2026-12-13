@@ -5,7 +5,7 @@
   <view class="item" wx:for="{{aftersale_list}}" wx:for-item="aftersale" wx:key="a">
    <view class="head">
     <view class="time">{{aftersale.created_at}}</view>
-    <view class="aftersaleSn">{{lang.aftersale_aftersale_sn}}：{{aftersale.aftersale_sn}}
+    <view class="aftersaleSn" data-url="/pages/aftersale/show?id={{aftersale.id}}&amp;buyer=1" bindtap="douNavigateTo">{{lang.aftersale_aftersale_sn}}：{{aftersale.aftersale_sn}}
      <text class="text">({{aftersale.status.format}})</text>
     </view>
    </view>

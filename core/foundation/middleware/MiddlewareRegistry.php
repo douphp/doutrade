@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Core\Foundation\Middleware;
@@ -33,8 +34,7 @@ if (!defined('IN_DOUCO')) {
  *   4. middlewareParams   → 给对应别名新建独占带参实例（不污染共享默认）
  *
  * 别名 → FQCN 映射由各端 Resolver 构造时传入（admin: auth/permission/csrf/workspace；
- * front/api: throttle/user_auth/csrf 等）。缺类（如 user 模块卸载导致 user_auth 类不存在）
- * 时吞掉并跳过该中间件（不挂、不 fatal）。
+ * front/api: throttle/user_auth/csrf 等）。无效声明会报告配置错误。
  *
  * 别名 DSL：`<alias>[:p1[,p2[,...]]]`，参数全为字符串，逗号分隔，禁嵌套。
  */
@@ -113,54 +113,72 @@ class MiddlewareRegistry
             }
         }
 
-        $instances = array();
-        $seen = array();
-        foreach ($specs as $spec) {
-            $parsed = self::parseSpec($spec);
-            $alias = $parsed['alias'];
-            if ($alias === '' || isset($seen[$alias])) {
-                continue;
-            }
-            $seen[$alias] = true;
-
-            // 参数优先级：fluent 糖 middlewareParams 覆盖 > 别名内联 DSL 参数
-            $aliasParams = $parsed['params'];
-            if (isset($params[$alias]) && (string) $params[$alias] !== '') {
-                $aliasParams = self::splitParams((string) $params[$alias]);
-            }
-
-            $instance = $this->makeInstance($alias, $aliasParams);
-            if ($instance !== null) {
-                $instances[] = $instance;
+        foreach ($withoutMap as $alias => $ignored) {
+            if (!isset($this->aliasMap[$alias])) {
+                throw new \LogicException('Unknown middleware: ' . $alias);
             }
         }
 
+        $ordered = array();
+        foreach ($specs as $spec) {
+            $parsed = self::parseSpec($spec);
+            $alias = $parsed['alias'];
+            if ($alias === '') {
+                throw new \LogicException('Empty middleware alias');
+            }
+            if (strpos($spec, ':') !== false && !$parsed['params']) {
+                throw new \LogicException('Empty middleware parameters: ' . $alias);
+            }
+            if (!isset($ordered[$alias]) || $parsed['params']) {
+                $ordered[$alias] = $parsed['params'];
+            }
+        }
+        foreach ($params as $alias => $raw) {
+            if (!isset($ordered[$alias])) {
+                throw new \LogicException('Parameters for inactive middleware: ' . $alias);
+            }
+            $ordered[$alias] = self::splitParams((string) $raw);
+            if (!$ordered[$alias]) {
+                throw new \LogicException('Empty middleware parameters: ' . $alias);
+            }
+        }
+
+        $instances = array();
+        foreach ($ordered as $alias => $aliasParams) {
+            $instances[] = $this->makeInstance($alias, $aliasParams);
+        }
         return $instances;
     }
 
     /**
-     * 解析别名 + 参数 → 中间件实例；未注册别名 / 类缺失返回 null。
+     * 解析别名 + 参数 → 中间件实例。
      *
      * 构造期异常（容器解析失败、依赖注入异常等）向上抛出，
      * 避免 CSRF 等安全中间件因构造异常被静默跳过、请求穿过管道不校验。
      *
      * @param string $alias
      * @param string[] $params
-     * @return MiddlewareInterface|null
+     * @return MiddlewareInterface
      */
     private function makeInstance($alias, array $params)
     {
         if (!isset($this->aliasMap[$alias])) {
-            return null;
+            throw new \LogicException('Unknown middleware: ' . $alias);
         }
         $fqcn = $this->aliasMap[$alias];
         if (!class_exists($fqcn)) {
-            return null;
+            throw new \LogicException('Missing middleware: ' . $alias);
         }
 
         $instance = $this->container->make($fqcn);
 
-        if (!empty($params) && $instance instanceof ParameterizedMiddleware) {
+        if (!($instance instanceof MiddlewareInterface)) {
+            throw new \LogicException('Invalid middleware: ' . $alias);
+        }
+        if ($params) {
+            if (!($instance instanceof ParameterizedMiddleware)) {
+                throw new \LogicException('Middleware does not accept parameters: ' . $alias);
+            }
             $instance->setRouteParameters($params);
         }
 

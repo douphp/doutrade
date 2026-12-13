@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 if (!defined('IN_DOUCO')) {
     die('Hacking attempt');
@@ -67,12 +68,15 @@ return array(
         'chat/user' => 'required',
         'chat/index' => 'optional',
         'chat/app' => 'optional',
+        'chat/widget' => 'optional',
         'chat/stream' => 'optional',
+        'chat/list' => 'optional',
+        'chat/turn' => 'optional',
+        'chat/cancel' => 'optional',
         'chat/new_session' => 'optional',
         'chat/sessions' => 'optional',
         'chat/messages' => 'optional',
         'chat/daily_quota' => 'optional',
-        'chat/feedback' => 'optional',
         'chat/claim' => 'required',
 
         // geo：会员中心 /user/geo/* 按 module/sub 键收紧为 required（会员中心子域一一对应 group 的 sub）。
@@ -178,8 +182,8 @@ return array(
         'user/password_reset' => 'public',
         'user/password_reset_post' => 'public',
         'user/sns_link' => 'public',
-        'user/verification' => 'public',
-        'user/verification_post' => 'public',
+        'user/verification' => 'optional',
+        'user/verification_post' => 'optional',
         // 地区字典为公开只读数据：公开表单 / 咨询页（form、consultation 均 optional）
         // 的四级联动需要游客可用；存在登录态时仍会回填默认联系人。
         'user/area' => 'optional',
@@ -188,9 +192,10 @@ return array(
         'book/listing' => 'public',
         'book/class' => 'public',
         'book/show' => 'public',
-        'book/schedule' => 'public',
+        'book/schedule' => 'optional',
         'book/date' => 'public',
         'book/time' => 'optional',
+        'book/contact' => 'optional',
         'plugin/notify' => 'public',
         'plugin/finish' => 'public',
         'plugin/status' => 'public',

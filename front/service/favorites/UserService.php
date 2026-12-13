@@ -3,18 +3,20 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Front\Service\Favorites;
 
 use Dou\Core\Facade\DB;
+use Dou\Core\Foundation\Module\ModuleModelResolver;
 use Dou\Core\Service\BaseService;
 use Dou\Core\Support\Util;
 use Dou\Front\Model\Favorites\Favorites;
@@ -88,12 +90,19 @@ class UserService extends BaseService
             ->paginate(16, $page, $pageUrl);
 
         $favoritesList = array();
+        $resolver = app(ModuleModelResolver::class);
         foreach ($result['list'] as $rowModel) {
             $row = $rowModel->getAttributes();
-            $item = DB::table($row['module'])->field('title, id, price, image')->where('id', (int) $row['item_id'])->find();
+            $modelClass = $resolver->modelClassFor($row['module']);
+            $schema = ($modelClass && method_exists($modelClass, 'moduleSchema')) ? $modelClass::moduleSchema() : array();
+            $hasStatus = $modelClass && method_exists($modelClass, 'scopePublished');
+            $publishedValue = isset($schema['publishedValue']) && $schema['publishedValue'] !== '' ? $schema['publishedValue'] : '1';
+            $fields = 'title, id, price, image' . ($hasStatus ? ', status' : '');
+            $item = DB::table($row['module'])->field($fields)->where('id', (int) $row['item_id'])->find();
             if (!is_array($item)) {
                 continue;
             }
+            $isOffline = $hasStatus && isset($item['status']) && (string) $item['status'] !== (string) $publishedValue;
             $name = isset($item['name']) && $item['name'] ? $item['name'] : (isset($item['title']) ? $item['title'] : '');
             $favoritesList[] = array(
                 'id' => $row['id'],
@@ -101,12 +110,14 @@ class UserService extends BaseService
                 'module' => lang($row['module']),
                 'item_id' => $row['item_id'],
                 'name' => $name,
+                'is_offline' => $isOffline,
+                'offline_text' => $isOffline ? lang('favorites_offline') : '',
                 'deducted_price' => ($row['price'] - $item['price'] > 0) ? Util::formatPrice($row['price'] - $item['price']) : '',
                 'price' => Util::formatPrice($row['price']),
                 'image' => $row['module'] === 'product'
                     ? attachment()->url(language()->langValue(isset($item['image']) ? $item['image'] : '', $row['module'], (int) $row['item_id'], 'image'), true)
                     : attachment()->url(language()->langValue(isset($item['image']) ? $item['image'] : '', $row['module'], (int) $row['item_id'], 'image')),
-                'url' => route($row['module'] . '.show', array('id' => $row['item_id'])),
+                'url' => $isOffline ? '' : route($row['module'] . '.show', array('id' => $row['item_id'])),
                 'del_url' => route('favorites.user.destroy', array('id' => $row['id'])),
                 'created_at' => date('Y-m-d', strtotime($row['created_at'])),
             );

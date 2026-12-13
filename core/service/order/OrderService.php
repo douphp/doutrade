@@ -3,20 +3,24 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Core\Service\Order;
 
+use Dou\Core\Domain\Aftersale\AftersaleStatus;
+use Dou\Core\Domain\Aftersale\AftersaleType;
 use Dou\Core\Domain\Order\OrderPolicy;
 use Dou\Core\Domain\Order\OrderStatus;
 use Dou\Core\Facade\DB;
+use Dou\Core\Infra\Log\Log;
 use Dou\Core\Service\BaseService;
 
 if (!defined('IN_DOUCO')) {
@@ -117,7 +121,7 @@ class OrderService extends BaseService
      * 清空失效购物车行（不触碰有效行）。
      *
      * @param int $user_id
-     * @return int 删除行数
+     * @return int|false 删除行数，失败时返回 false
      */
     public function clearInvalidCartItems($user_id)
     {
@@ -167,11 +171,12 @@ class OrderService extends BaseService
      *
      * @param string $order_sn
      * @param int|string $new_status
+     * @param array|null $afterCommit 外层事务提交后需执行的联动
      * @return bool
      */
-    public function changeStatus($order_sn, $new_status)
+    public function changeStatus($order_sn, $new_status, &$afterCommit = null)
     {
-        return $this->statusTransition->changeStatus($order_sn, $new_status);
+        return $this->statusTransition->changeStatus($order_sn, $new_status, 'system', 0, '', '', $afterCommit);
     }
 
     /**
@@ -228,11 +233,38 @@ class OrderService extends BaseService
      * @param int $operator_id
      * @param string $ip
      * @param array $allowed_statuses
+     * @param bool $returnedCod 是否确认货到付款拒收退回
      * @return bool
      */
-    public function cancelOrder($order_sn, $reason = '', $operator_type = 'system', $operator_id = 0, $ip = '', array $allowed_statuses = array(OrderStatus::PENDING))
+    public function cancelOrder($order_sn, $reason = '', $operator_type = 'system', $operator_id = 0, $ip = '', array $allowed_statuses = array(OrderStatus::PENDING), $returnedCod = false)
     {
-        return $this->cancellation->cancel($order_sn, $reason, $operator_type, $operator_id, $ip, $allowed_statuses);
+        return $this->cancellation->cancel($order_sn, $reason, $operator_type, $operator_id, $ip, $allowed_statuses, $returnedCod);
+    }
+
+    /**
+     * 判断订单是否可发货或修改物流。
+     *
+     * @param array $order 订单快照
+     * @param bool $currentRead 是否在发货事务中复查
+     * @return bool
+     */
+    public function canShip(array $order, $currentRead = false)
+    {
+        $status = (string) $order['status'];
+        $cod = $status === OrderStatus::AWAITING_CONFIRMATION && $order['pay_id'] === 'cod';
+        if (!in_array($order['module'], array('product', 'item', 'equipment'), true)
+            || (!$cod && !in_array($status, array(OrderStatus::PAID, OrderStatus::COMPLETED, OrderStatus::PARTIAL_REFUNDED), true))) {
+            return false;
+        }
+        if (!empty($order['shipped_at']) || !DB::tableExist('aftersale')) {
+            return true;
+        }
+        $open = DB::table('aftersale')->where('order_id', (int) $order['id'])
+            ->where('type', AftersaleType::CANCEL_ORDER)->whereNotIn('status', AftersaleStatus::terminal());
+        if ($currentRead) {
+            $open->lock('FOR UPDATE');
+        }
+        return !$open->find();
     }
 
     /**
@@ -253,25 +285,28 @@ class OrderService extends BaseService
     public function fulfill($order_id, $shipping_id, $tracking_no, $operator_type = 'admin', $operator_id = 0, $ip = '')
     {
         try {
-            return DB::transaction(function () use ($order_id, $shipping_id, $tracking_no, $operator_type, $operator_id, $ip) {
+            $shipped = DB::transaction(function () use ($order_id, $shipping_id, $tracking_no, $operator_type, $operator_id, $ip) {
                 return $this->fulfillLocked($order_id, $shipping_id, $tracking_no, $operator_type, $operator_id, $ip);
             });
         } catch (\Exception $e) {
+            Log::orderEvent('order_shipping_failed', array('order_id' => (int) $order_id), Log::ERROR);
             return false;
         }
+        if ($shipped) {
+            Log::orderEvent('order_shipping_saved', array('order_id' => (int) $order_id, 'operator_type' => $operator_type,
+                'operator_id' => (int) $operator_id));
+        }
+        return $shipped;
     }
 
     private function fulfillLocked($order_id, $shipping_id, $tracking_no, $operator_type, $operator_id, $ip)
     {
         $order = DB::table('order')->where('id', intval($order_id))->lock('FOR UPDATE')->find();
-        if (!$order) {
+        if (!$order || !$this->canShip($order, true)) {
             return false;
         }
 
         $status = isset($order['status']) ? (string) $order['status'] : '';
-        if ($status !== OrderStatus::PAID && $status !== OrderStatus::COMPLETED) {
-            return false;
-        }
 
         $shippingId = trim((string) $shipping_id);
         if ($shippingId === '0') {
@@ -295,13 +330,15 @@ class OrderService extends BaseService
         $now = date('Y-m-d H:i:s');
 
         if ($status === OrderStatus::PAID) {
+            $effects = array();
             if (!$this->statusTransition->changeStatus(
                 (string) $order['order_sn'],
                 OrderStatus::COMPLETED,
                 $operator_type,
                 $operator_id,
                 $ip,
-                'shipped'
+                'shipped',
+                $effects
             )) {
                 return false;
             }
@@ -329,6 +366,22 @@ class OrderService extends BaseService
         }
         if (DB::table('order')->where('id', (int) $order['id'])->data($data)->update() === false) {
             throw new \Exception('shipping update failed');
+        }
+
+        if ((string) $order['shipping_id'] !== $shippingId || (string) $order['tracking_no'] !== $trackingNo
+            || empty($order['shipped_at'])) {
+            if (DB::table('order_status_log')->data(array(
+                'order_id' => (int) $order['id'],
+                'from_status' => $status,
+                'to_status' => $status,
+                'reason' => empty($order['shipped_at']) ? 'shipped' : 'tracking_updated',
+                'operator_type' => (string) $operator_type,
+                'operator_id' => (int) $operator_id,
+                'ip' => (string) $ip,
+                'created_at' => $now,
+            ))->insert() === false) {
+                throw new \Exception('shipping audit failed');
+            }
         }
 
         return true;
@@ -490,20 +543,4 @@ class OrderService extends BaseService
         return $this->checkoutOptions->payTimeLimit($created_at, $short, $only_number);
     }
 
-    // -----------------------------------------------------------------------
-    // 后台
-    // -----------------------------------------------------------------------
-
-    /**
-     * 后台退款占位：实际退款由各支付插件实现，本基类返回 false。
-     *
-     * @param int $order_id
-     * @param mixed $amount
-     * @param string $remark
-     * @return bool
-     */
-    public function adminRefund($order_id, $amount, $remark = '')
-    {
-        return false;
-    }
 }

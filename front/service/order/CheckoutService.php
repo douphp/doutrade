@@ -3,22 +3,25 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Front\Service\Order;
 
+use Dou\Core\Domain\Currency\CurrencyCatalog;
 use Dou\Core\Domain\Order\OrderStatus;
 use Dou\Core\Facade\DB;
 use Dou\Core\Foundation\Configuration\Config;
 use Dou\Core\Foundation\Extension\Module;
 use Dou\Core\Infra\Log\Log;
+use Dou\Core\Infra\Plugin\PluginClient;
 use Dou\Core\Service\BaseService;
 use Dou\Core\Service\Coupon\CouponEligibility;
 use Dou\Core\Service\Coupon\CouponQuoteService;
@@ -62,9 +65,6 @@ class CheckoutService extends BaseService
     /** @var CheckoutQuoteService */
     private $quoteService;
 
-    /** @var OrderSubmissionGuard */
-    private $submissionGuard;
-
     /**
      * @param OrderCore $order
      * @param WalletService $wallet 钱包台账服务
@@ -72,7 +72,7 @@ class CheckoutService extends BaseService
      * @param CouponEligibility|null $eligibility 优惠券资格谓词（单券可用性 / 生效范围金额）；优惠券为可选模块，未安装时容器注入 null
      * @param OrderItemValidator|null $itemValidator 商品校验（加购 / 报价 / 下单共用）
      * @param CheckoutQuoteService|null $quoteService 立即购买报价单签名
-     * @param OrderSubmissionGuard|null $submissionGuard 提交幂等守卫
+     * @param CouponQuoteService|null $couponQuote 优惠券试算
      *
      * 注：可选依赖参数不声明类型，隐式可空参数自 PHP 8.4 起已弃用，
      * 而显式写作 ?Type 需要 PHP 7.1+，会破坏 5.6 兼容。
@@ -84,7 +84,6 @@ class CheckoutService extends BaseService
         $eligibility = null,
         $itemValidator = null,
         $quoteService = null,
-        $submissionGuard = null,
         $couponQuote = null
     ) {
         $this->order = $order;
@@ -99,7 +98,6 @@ class CheckoutService extends BaseService
         $this->couponQuote = $couponQuote ? $couponQuote : ($eligibility ? new CouponQuoteService($eligibility) : null);
         $this->itemValidator = $itemValidator ? $itemValidator : new OrderItemValidator($order);
         $this->quoteService = $quoteService ? $quoteService : new CheckoutQuoteService();
-        $this->submissionGuard = $submissionGuard ? $submissionGuard : new OrderSubmissionGuard();
     }
 
     /**
@@ -185,8 +183,8 @@ class CheckoutService extends BaseService
         $module = (string) $cart['module'];
 
         $shippingList = $this->order->getShippingList();
-        $shippingId = trim((string) $shippingId);
-        if ($shippingId === '' && !empty($shippingList)) {
+        $shippingId = $module === 'product' ? trim((string) $shippingId) : '';
+        if ($module === 'product' && $shippingId === '' && !empty($shippingList)) {
             $shippingId = (string) $shippingList[0]['slug'];
         }
 
@@ -245,6 +243,20 @@ class CheckoutService extends BaseService
             $couponList = $this->couponQuote->listForCheckout((int) $userId, $cartLines);
         }
 
+        $amount = $this->computeTotals($cart, $mode, $shippingConfig, $couponAmount);
+        $checkoutToken = $this->quoteService->issue(array(
+            'uid' => (int) $userId,
+            'checkout' => $this->checkoutFingerprint($source, $cart, $mode, $shippingId, $couponId, $amount),
+        ));
+        if ($checkoutToken === '') {
+            return array('ok' => false, 'code' => 'quote_unavailable', 'msg' => lang('order_item_wrong'));
+        }
+        $cart['item_amount_format'] = $amount['item_amount_format'];
+        foreach ($cart['list'] as $index => &$item) {
+            $item['subtotal'] = $amount['currency_rows'][$index]['format'];
+        }
+        unset($item);
+
         return array(
             'ok' => true,
             'cart' => $cart,
@@ -254,8 +266,10 @@ class CheckoutService extends BaseService
             'coupon_list' => $couponList,
             'coupon_id' => $couponId,
             'coupon_error' => $couponError,
-            'amount' => $this->computeTotals($cart, $mode, $shippingConfig, $couponAmount),
+            'amount' => $amount,
             'source' => $resolved['source_type'],
+            'checkout_token' => $checkoutToken,
+            'checkout_items' => $this->checkoutItems($cart, $mode, $amount),
         );
     }
 
@@ -417,36 +431,40 @@ class CheckoutService extends BaseService
             $couponAmount = 0.0;
         }
 
-        // 订单币预览金额：与下单一致，按明细行逐一换算后再汇总，避免整单换算产生分位差
+        // 每行先算基准币小计，再按订单币最小单位取整。支付、预览与明细共用这份结果。
         $ctx = currency()->currentContext();
-        $currencyItemAmount = 0.0;
-        if (!empty($cart['list']) && is_array($cart['list'])) {
-            foreach ($cart['list'] as $cartRow) {
-                $rowPrice = isset($cartRow['sale_price']['value'])
-                    ? floatval($cartRow['sale_price']['value'])
-                    : floatval(isset($cartRow['price_normal']) ? $cartRow['price_normal'] : 0);
-                $currencyItemAmount += Num::round(
-                    currency()->fromBase($rowPrice, $ctx) * intval($cartRow['number']),
-                    2
-                );
-            }
-            $currencyItemAmount = Num::round($currencyItemAmount, 2);
-        } else {
-            $currencyItemAmount = currency()->fromBase($itemAmount, $ctx);
+        $ctx['decimals'] = CurrencyCatalog::defaultDecimals($ctx['code']);
+        $factor = pow(10, $ctx['decimals']);
+        $rate = (float) $ctx['rate'];
+        $currencyItemMinor = 0;
+        $currencyRows = array();
+        foreach ($cart['list'] as $cartRow) {
+            $rowPrice = isset($cartRow['sale_price']['value']) ? $cartRow['sale_price']['value'] : $cartRow['price_normal'];
+            $rowMinor = (int) round($rowPrice * (int) $cartRow['number'] * $rate * $factor);
+            $currencyItemMinor += $rowMinor;
+            $currencyRows[] = array(
+                'amount' => $rowMinor / $factor,
+                'format' => Util::formatCurrency($rowMinor / $factor, $ctx),
+            );
         }
-        $currencyCouponAmount = min(currency()->fromBase($couponAmount, $ctx), $currencyItemAmount);
-        $currencyShippingFee = currency()->fromBase($shippingFee, $ctx);
-        $currencyOrderAmount = Num::round($currencyItemAmount - $currencyCouponAmount + $currencyShippingFee, 2);
+        $currencyCouponMinor = $couponAmount > 0 && $itemAmount === $couponAmount
+            ? $currencyItemMinor
+            : min((int) round($couponAmount * $rate * $factor), $currencyItemMinor);
+        $currencyShippingMinor = (int) round($shippingFee * $rate * $factor);
+        $currencyShippingFee = $currencyShippingMinor / $factor;
+        $currencyItemAmount = $currencyItemMinor / $factor;
+        $currencyCouponAmount = $currencyCouponMinor / $factor;
+        $currencyOrderAmount = $mode === 'point' ? 0.0 : ($currencyItemMinor - $currencyCouponMinor + $currencyShippingMinor) / $factor;
 
         return array(
             'item_amount' => $itemAmount,
-            'item_amount_format' => Util::formatPrice($itemAmount),
+            'item_amount_format' => Util::formatCurrency($currencyItemAmount, $ctx),
             'shipping_fee' => $shippingFee,
-            'shipping_fee_format' => Util::formatPrice($shippingFee),
+            'shipping_fee_format' => Util::formatCurrency($currencyShippingFee, $ctx),
             'coupon_amount' => $couponAmount,
-            'coupon_amount_format' => Util::formatPrice($couponAmount),
+            'coupon_amount_format' => Util::formatCurrency($currencyCouponAmount, $ctx),
             'order_amount' => $orderAmount,
-            'order_amount_format' => Util::formatPrice($orderAmount),
+            'order_amount_format' => Util::formatCurrency($currencyOrderAmount, $ctx),
             'currency_code' => $ctx['code'],
             'currency_rate' => $ctx['rate'],
             'currency_decimal' => $ctx['decimals'],
@@ -455,7 +473,46 @@ class CheckoutService extends BaseService
             'currency_shipping_fee' => $currencyShippingFee,
             'currency_order_amount' => $currencyOrderAmount,
             'currency_order_amount_format' => Util::formatCurrency($currencyOrderAmount, $ctx),
+            'currency_rows' => $currencyRows,
         );
+    }
+
+    /**
+     * 生成用户本次确认的商品、金额与配送优惠摘要。
+     *
+     * @param array $source 结算来源
+     * @param array $cart 结算商品
+     * @param string $mode 下单模式
+     * @param string $shippingId 配送方式
+     * @param int $couponId 领用的优惠券
+     * @param array $amount 结算金额
+     * @return string 摘要
+     */
+    private function checkoutFingerprint(array $source, array $cart, $mode, $shippingId, $couponId, array $amount)
+    {
+        return hash('sha256', serialize(array(
+            isset($source['token']) ? hash('sha256', (string) $source['token']) : '',
+            $this->checkoutItems($cart, $mode, $amount), (string) $shippingId, (int) $couponId, $amount,
+        )));
+    }
+
+    /**
+     * 摘取预览中独立于配送及优惠券的商品内容。
+     *
+     * @param array $cart 结算商品
+     * @param string $mode 下单模式
+     * @param array $amount 结算金额
+     * @return string 商品摘要
+     */
+    private function checkoutItems(array $cart, $mode, array $amount)
+    {
+        $lines = array();
+        foreach ($cart['list'] as $item) {
+            $lines[] = array((int) $item['id'], (int) $item['item_id'], (int) $item['number'], (string) $item['attribute'],
+                (int) $item['point'], (float) $item['sale_price']['value'], (int) $item['vip_days']);
+        }
+
+        return hash('sha256', serialize(array($cart['module'], $mode, $lines, $amount['currency_code'], $amount['currency_rate'])));
     }
 
     /**
@@ -569,86 +626,79 @@ class CheckoutService extends BaseService
     /**
      * 创建订单（幂等入口）。
      *
-     * 同一 submit_token 的重复请求直接返回已创建的订单，避免双击 / 弱网重试产生多笔订单。
+     * 同一结算标识随订单写入数据库，重试回读原订单。
      *
      * @param int $userId
      * @param array $form
-     * @return array
+     * @param string $client 支付客户端
+     * @return array 下单结果
      */
-    public function createOrder($userId, array $form)
+    public function createOrder($userId, array $form, $client = PluginClient::WEB)
     {
         $userId = (int) $userId;
-        $submitToken = isset($form['submit_token']) ? (string) $form['submit_token'] : '';
-
-        $quoteToken = '';
+        $source = isset($form['source']) && is_array($form['source']) ? $form['source'] : array('type' => 'cart');
         if (!empty($form['quote_token'])) {
-            $quoteToken = (string) $form['quote_token'];
-        } elseif (isset($form['source']) && is_array($form['source'])
-            && isset($form['source']['type']) && $form['source']['type'] === 'quote'
-            && !empty($form['source']['token'])
-        ) {
-            $quoteToken = (string) $form['source']['token'];
+            $source = array('type' => 'quote', 'token' => (string) $form['quote_token']);
         }
-
-        // 报价来源优先用 nonce 做幂等键（同一报价只能落一笔订单）
-        $guardKey = $submitToken;
-        if ($quoteToken !== '') {
-            $payload = $this->quoteService->verifyForUser($quoteToken, $userId);
-            if (is_array($payload) && !empty($payload['nonce'])) {
-                $guardKey = 'q:' . (string) $payload['nonce'];
-            }
-        }
-
-        // 用户级串行锁：防止不同 token 的并发请求同时读到同一购物车并各自建单
-        $userLock = $this->submissionGuard->lockUser($userId);
-        if (empty($userLock['ok'])) {
-            return $userLock;
-        }
-
+        $sourceType = isset($source['type']) && $source['type'] === 'quote' ? 'quote' : 'cart';
+        $token = $sourceType === 'quote' && isset($source['token'])
+            ? (string) $source['token']
+            : trim(isset($form['submit_token']) ? (string) $form['submit_token'] : '');
+        $form['source'] = $source;
+        $checkoutKey = hash('sha256', $sourceType . ':' . $token);
+        $afterCommit = array();
         try {
-            $guard = $this->submissionGuard->begin($userId, $guardKey);
-            if (!$guard['ok']) {
-                return $guard;
-            }
-
-            if (!empty($guard['duplicate'])) {
-                $duplicate = $this->duplicateOrderResult($userId, (string) $guard['order_sn']);
-                if ($duplicate !== null) {
-                    return $duplicate;
+            $this->order->runScheduledTasksIfDue();
+            $result = DB::transaction(function () use ($userId, $form, $token, $checkoutKey, $client, &$afterCommit) {
+                if (!DB::table('user')->where('id', $userId)->lock('FOR UPDATE')->value('id')) {
+                    return array('ok' => false, 'code' => 'user_not_found', 'msg' => lang('user_not_found'));
                 }
-                // done 记录对应的订单已不存在（极端清理场景）：丢弃记录后继续建单
-                $this->submissionGuard->forget($userId, $guardKey);
-            }
+                if ($token === '') {
+                    return array('ok' => false, 'code' => 'checkout_changed', 'msg' => lang('order_checkout_changed'));
+                }
+                $duplicate = $this->duplicateOrderResult($userId, $checkoutKey);
 
-            $result = $this->doCreateOrder($userId, $form);
-
-            if (!empty($result['ok']) && !empty($result['order_sn'])) {
-                $this->submissionGuard->finish($guard['handle'], (string) $result['order_sn']);
-            } else {
-                $this->submissionGuard->fail($guard['handle']);
-            }
-
-            return $result;
-        } finally {
-            $this->submissionGuard->unlockUser($userLock['handle']);
+                return $duplicate !== null ? $duplicate : $this->doCreateOrder($userId, $form, $checkoutKey, $client, $afterCommit);
+            });
+        } catch (\Exception $e) {
+            $result = array('ok' => false, 'code' => 'db_error', 'msg' => lang('order_create_failed'), 'error_code' => (int) $e->getCode());
+        } catch (\Throwable $e) {
+            $result = array('ok' => false, 'code' => 'db_error', 'msg' => lang('order_create_failed'), 'error_code' => (int) $e->getCode());
         }
+
+        $event = empty($result['ok']) ? 'checkout_rejected' : 'checkout_completed';
+        $context = array('operator_type' => 'user', 'operator_id' => $userId, 'client' => $client,
+            'source' => $sourceType, 'checkout_key' => $checkoutKey);
+        if (empty($result['ok'])) {
+            $context['reason'] = $result['code'];
+            $context['result'] = 'rejected';
+            if (isset($result['error_code'])) {
+                $context['error_code'] = $result['error_code'];
+                unset($result['error_code']);
+            }
+        } else {
+            $context['order_sn'] = $result['order_sn'];
+            $context['result'] = empty($result['duplicate']) ? 'created' : 'replayed';
+            foreach ($afterCommit as $callback) {
+                $callback();
+            }
+        }
+        Log::orderEvent($event, $context, isset($context['error_code']) ? 'error' : 'info');
+
+        return $result;
     }
 
     /**
      * 重复提交时回读已创建的订单。
      *
      * @param int $userId
-     * @param string $orderSn
+     * @param string $checkoutKey 结算标识摘要
      * @return array|null null 表示订单不存在
      */
-    private function duplicateOrderResult($userId, $orderSn)
+    private function duplicateOrderResult($userId, $checkoutKey)
     {
-        if ($orderSn === '') {
-            return null;
-        }
-
         $order = DB::table('order')
-            ->where('order_sn', $orderSn)
+            ->where('checkout_key', $checkoutKey)
             ->where('user_id', (int) $userId)
             ->find();
         if (!is_array($order)) {
@@ -674,10 +724,13 @@ class CheckoutService extends BaseService
      *
      * @param int $userId
      * @param array $form keys: contact_id, shipping_id, mode, coupon_id(int), postcode, source, quote_token
+     * @param string $checkoutKey 结算标识摘要
+     * @param string $client 支付客户端
+     * @param array $afterCommit 提交后执行的联动
      * @return array ok=true + order_sn/order_amount/order_amount_format/order_point/mode
      *               ok=false + code/msg
      */
-    private function doCreateOrder($userId, array $form)
+    private function doCreateOrder($userId, array $form, $checkoutKey, $client, array &$afterCommit)
     {
         $contactId = isset($form['contact_id']) ? (int) $form['contact_id'] : 0;
         $shippingId = isset($form['shipping_id']) ? trim((string) $form['shipping_id']) : '';
@@ -710,16 +763,7 @@ class CheckoutService extends BaseService
         // 订单币结算快照：展示币来自当前语言，基准币来自系统设置
         $currencyCtx = currency()->currentContext();
 
-        // 有支付插件但全部不支持当前订单币时禁止下单，避免产生无法支付的订单
-        if ($mode !== 'point' && plugin()->hasGroup('payment')
-            && empty($this->order->getPaymentList($currencyCtx['code'], $module))
-        ) {
-            return array(
-                'ok' => false,
-                'code' => 'payment_unavailable',
-                'msg' => lang('order_payment_currency_unsupported', lang('order_payment_invalid', lang('illegal'))),
-            );
-        }
+        $currencyCtx['decimals'] = CurrencyCatalog::defaultDecimals($currencyCtx['code']);
 
         $orderPoint = intval($cart['order_point']);
         if ($mode === 'point' && (!$this->isPointCart($cart) || $orderPoint <= 0)) {
@@ -772,6 +816,9 @@ class CheckoutService extends BaseService
             if ($shippingId !== '' && $this->resolveShippingConfig($shippingId) === null) {
                 return array('ok' => false, 'code' => 'shipping_invalid', 'msg' => lang('order_shipping_invalid', lang('order_shipping_select')));
             }
+            if ($module !== 'product') {
+                $shippingId = '';
+            }
         }
 
         // 库存快速校验（事务内会再以产品行锁复核一次）
@@ -797,8 +844,7 @@ class CheckoutService extends BaseService
                 $categoryParentMap[(int) $categoryRow['id']] = (int) $categoryRow['parent_id'];
             }
         }
-        $currencyRowAmounts = array();
-        foreach ($cart['list'] as $index => $item) {
+        foreach ($cart['list'] as $item) {
             $product = DB::table($module)->where('id', $item['item_id'])->find();
             if (!$product) {
                 return array('ok' => false, 'code' => 'product_not_exist', 'msg' => lang('product_not_exist'));
@@ -843,14 +889,10 @@ class CheckoutService extends BaseService
             }
 
             $oldPrice = isset($item['sale_price']['value']) ? $item['sale_price']['value'] : $item['price_normal'];
-            if (abs($finalPrice - $oldPrice) > 0.01) {
+            if (abs($finalPrice - $oldPrice) >= 0.005) {
                 $priceChangedItems[] = $item['name'];
             }
             $recalculatedAmount += $finalPrice * $item['number'];
-            $currencyRowAmounts[$index] = round(
-                currency()->fromBase($finalPrice, $currencyCtx) * $item['number'],
-                2
-            );
 
             $categoryId = ($module === 'product' && isset($product['category_id'])) ? (int) $product['category_id'] : 0;
             $couponCartLines[] = array(
@@ -862,7 +904,7 @@ class CheckoutService extends BaseService
             );
         }
 
-        if (abs($recalculatedAmount - $cart['item_amount']) > 0.01) {
+        if (!empty($priceChangedItems) || abs($recalculatedAmount - $cart['item_amount']) >= 0.005) {
             $msg = !empty($priceChangedItems)
                 ? lang('order_price_changed') . '：' . implode('、', $priceChangedItems)
                 : lang('order_price_changed');
@@ -877,16 +919,8 @@ class CheckoutService extends BaseService
         try {
             DB::beginTransaction();
 
-            // 积分兑换：先扣积分（失败不再清空购物车）
-            if ($mode === 'point') {
-                if (!$this->wallet->createPoint($userId, 'exchange', $orderPoint * (-1), $orderSn)) {
-                    DB::rollback();
-                    return array('ok' => false, 'code' => 'point_not_enough', 'msg' => lang('point_not_enough'));
-                }
-            }
-
             $couponAmount = 0.0;
-            $appliedCouponRows = array();
+            $coupon = null;
 
             // 优惠券：单券模式，校验可用性后核销 + 写明细；积分订单不使用优惠券
             if ($mode !== 'point' && $couponId > 0 && $this->couponQuote) {
@@ -906,62 +940,31 @@ class CheckoutService extends BaseService
                     );
                 }
 
-                $lineAmount = (float) $quote['discount'];
-                $couponIdApplied = (int) $coupon['id'];
-
-                // 限领 > 1 时同一券可能有多条未核销记录，只锁定并核销其中一条。
-                $couponLogId = (int) DB::table('coupon_log')
-                    ->where('coupon_id', $couponIdApplied)
-                    ->where('user_id', $userId)
-                    ->where('status', '0')
-                    ->order('id ASC')
-                    ->value('id');
-                if ($couponLogId <= 0) {
-                    DB::rollback();
-                    return array('ok' => false, 'code' => 'coupon_invalid', 'msg' => lang('order_coupon_invalid', lang('order_item_wrong')));
-                }
-
-                $affected = DB::table('coupon_log')
-                    ->where('id', $couponLogId)
-                    ->where('status', '0')
-                    ->data(array('used_at' => $addTime, 'order_sn' => $orderSn, 'status' => '1'))
-                    ->update();
-                if ($affected === false || $affected < 1) {
-                    DB::rollback();
-                    return array('ok' => false, 'code' => 'coupon_invalid', 'msg' => lang('order_coupon_invalid', lang('order_item_wrong')));
-                }
-
-                $appliedCouponRows[] = array(
-                    'coupon_id' => $couponIdApplied,
-                    'coupon_log_id' => $couponLogId,
-                    'amount' => $lineAmount,
-                    'currency_amount' => currency()->fromBase($lineAmount, $currencyCtx),
-                    'type' => isset($coupon['type']) ? (string) $coupon['type'] : '',
-                );
-                $couponAmount = $lineAmount;
+                $couponAmount = (float) $quote['discount'];
+            } else {
+                $couponId = 0;
             }
 
-            // 统一金额口径：预览与下单共用 computeTotals（免邮按券后商品金额）
             $totals = $this->computeTotals($cart, $mode, $shippingConfig, $couponAmount);
+            $confirmation = $this->quoteService->verifyForUser(isset($form['checkout_token']) ? $form['checkout_token'] : '', $userId);
+            $fingerprint = $this->checkoutFingerprint($source, $cart, $mode, $shippingId, $couponId, $totals);
+            if (!is_array($confirmation) || empty($confirmation['checkout']) || !hash_equals($confirmation['checkout'], $fingerprint)) {
+                DB::rollback();
+                return array('ok' => false, 'code' => 'checkout_changed', 'msg' => lang('order_checkout_changed'));
+            }
+
             $couponAmount = $totals['coupon_amount'];
             $shippingFee = $totals['shipping_fee'];
             $orderAmount = $totals['order_amount'];
             $storedItemAmount = ($mode === 'point') ? 0 : Num::round($totals['item_amount'] - $couponAmount, 2);
-
-            // 订单币金额：明细逐行换算后汇总，避免基准分位差累积
-            $currencyItemGross = 0.0;
-            foreach ($currencyRowAmounts as $rowAmount) {
-                $currencyItemGross += $rowAmount;
+            $currencyCouponAmount = $totals['currency_coupon_amount'];
+            $currencyShippingFee = $totals['currency_shipping_fee'];
+            $currencyItemAmount = $mode === 'point' ? 0.0 : Num::round($totals['currency_item_amount'] - $currencyCouponAmount, $currencyCtx['decimals']);
+            $currencyOrderAmount = $totals['currency_order_amount'];
+            if ($orderAmount > 0 && $currencyOrderAmount <= 0) {
+                DB::rollback();
+                return array('ok' => false, 'code' => 'payment_amount_too_small', 'msg' => lang('order_payment_amount_too_small'));
             }
-            $currencyItemGross = Num::round($currencyItemGross, 2);
-            $currencyCouponAmount = 0.0;
-            foreach ($appliedCouponRows as $couponRow) {
-                $currencyCouponAmount += (float) $couponRow['currency_amount'];
-            }
-            $currencyCouponAmount = min(Num::round($currencyCouponAmount, 2), $currencyItemGross);
-            $currencyShippingFee = $mode === 'point' ? 0.0 : currency()->fromBase($shippingFee, $currencyCtx);
-            $currencyItemAmount = $mode === 'point' ? 0.0 : Num::round($currencyItemGross - $currencyCouponAmount, 2);
-            $currencyOrderAmount = $mode === 'point' ? 0.0 : Num::round($currencyItemAmount + $currencyShippingFee, 2);
 
             // 分销奖励比例（积分订单不产生分销奖励）
             $directReward = 0;
@@ -975,7 +978,8 @@ class CheckoutService extends BaseService
             }
 
             // 库存锁定前以产品行锁复核（同一商品多规格行先合并数量），避免并发结算超卖
-            if ($module === 'product' && Config::get('site.stock', false)) {
+            $trackStock = Config::get('site.stock', false) && DB::fieldExist($module, 'stock');
+            if ($trackStock) {
                 $requiredByItem = array();
                 $itemNameById = array();
                 foreach ($cart['list'] as $item) {
@@ -997,6 +1001,8 @@ class CheckoutService extends BaseService
                         DB::rollback();
                         return array('ok' => false, 'code' => 'product_not_exist', 'msg' => lang('product_not_exist'));
                     }
+                }
+                foreach ($requiredByItem as $itemId => $requiredNumber) {
                     // realTimeStock 恒 >= 0，库存被并发扣到 0 时同样必须拦截，不能按 stock 真值短路
                     if ($requiredNumber > $this->order->realTimeStock($module, $itemId, true)) {
                         DB::rollback();
@@ -1006,7 +1012,7 @@ class CheckoutService extends BaseService
             }
 
             // 需要在线支付的订单必须至少有一种可用支付方式，避免落单后收银台为空
-            if ($mode !== 'point' && $currencyOrderAmount > 0 && empty($this->order->getPaymentList($currencyCtx['code'], $module))) {
+            if ($currencyOrderAmount > 0 && empty($this->order->getPaymentList($currencyCtx['code'], $module, $client))) {
                 DB::rollback();
 
                 return array(
@@ -1016,6 +1022,30 @@ class CheckoutService extends BaseService
                 );
             }
 
+            if ($mode === 'point' && !$this->wallet->createPoint($userId, 'exchange', -$orderPoint, $orderSn)) {
+                DB::rollback();
+                return array('ok' => false, 'code' => 'point_not_enough', 'msg' => lang('point_not_enough'));
+            }
+
+            $couponLogId = 0;
+            if ($coupon !== null) {
+                $couponLogId = (int) DB::table('coupon_log')
+                    ->where('coupon_id', $couponId)
+                    ->where('user_id', $userId)
+                    ->where('status', '0')
+                    ->order('id ASC')
+                    ->value('id');
+                $affected = $couponLogId > 0 ? DB::table('coupon_log')
+                    ->where('id', $couponLogId)
+                    ->where('status', '0')
+                    ->data(array('used_at' => $addTime, 'order_sn' => $orderSn, 'status' => '1'))
+                    ->update() : false;
+                if (!$affected) {
+                    DB::rollback();
+                    return array('ok' => false, 'code' => 'coupon_invalid', 'msg' => lang('order_coupon_invalid', lang('order_item_wrong')));
+                }
+            }
+
             // 付款后需联动的模块：config/module.php 的 link_order_item 为模块键清单，
             // 商品表名去掉 _package 后缀即其模块键（vip_package → vip / authorize → authorize）。
             $linkModuleKey = str_replace('_package', '', $module);
@@ -1023,6 +1053,7 @@ class CheckoutService extends BaseService
 
             DB::table('order')->data(array(
                 'order_sn' => $orderSn,
+                'checkout_key' => $checkoutKey,
                 'currency_code' => $currencyCtx['code'],
                 'base_currency_code' => $currencyCtx['base_code'],
                 'currency_rate' => $currencyCtx['rate'],
@@ -1056,16 +1087,14 @@ class CheckoutService extends BaseService
                 return array('ok' => false, 'code' => 'order_create_failed', 'msg' => lang('order_item_wrong'));
             }
             // 仅对库存表中带 stock 字段的模块加锁，与付款时的库存扣减口径保持一致
-            $stockLock = (Config::get('site.stock', false) && DB::fieldExist($module, 'stock')) ? 1 : 0;
+            $stockLock = $trackStock ? 1 : 0;
 
             foreach ($cart['list'] as $index => $item) {
                 $catId = $module === 'product'
                     ? (int) DB::table($module)->where('id', $item['item_id'])->value('category_id')
                     : 0;
                 $salePriceData = $item['sale_price'];
-                $currencyRowAmount = isset($currencyRowAmounts[$index])
-                    ? $currencyRowAmounts[$index]
-                    : Num::round(currency()->fromBase($salePriceData['value'], $currencyCtx) * $item['number'], 2);
+                $currencyRowAmount = $totals['currency_rows'][$index]['amount'];
                 DB::table('order_item')->data(array(
                     'user_id' => $userId,
                     'direct_user_id' => $user['direct_user_id'],
@@ -1087,6 +1116,8 @@ class CheckoutService extends BaseService
                     'item_number' => $item['number'],
                     'attribute' => $item['attribute'],
                     'attribute_name' => $item['attribute_name'],
+                    'snapshot' => $module === 'vip_package'
+                        ? \Dou\Core\Service\Vip\VipOrderSnapshot::encode($item['vip_days']) : null,
                     'stock_lock' => $stockLock,
                     'created_at' => $addTime,
                 ))->insert();
@@ -1119,14 +1150,14 @@ class CheckoutService extends BaseService
             }
 
             // 优惠券明细：单券模式下写入一行 order_coupon（已脱离 dou_order.coupon_id/coupon_amount 平拍）。
-            foreach ($appliedCouponRows as $couponRow) {
+            if ($couponLogId > 0) {
                 DB::table('order_coupon')->data(array(
                     'order_id' => $orderId,
-                    'coupon_id' => $couponRow['coupon_id'],
-                    'coupon_log_id' => $couponRow['coupon_log_id'],
-                    'amount' => $couponRow['amount'],
-                    'currency_amount' => $couponRow['currency_amount'],
-                    'type' => $couponRow['type'],
+                    'coupon_id' => $couponId,
+                    'coupon_log_id' => $couponLogId,
+                    'amount' => $couponAmount,
+                    'currency_amount' => $currencyCouponAmount,
+                    'type' => isset($coupon['type']) ? (string) $coupon['type'] : '',
                     'created_at' => $addTime,
                 ))->insert();
                 if (DB::insertId() <= 0) {
@@ -1145,33 +1176,24 @@ class CheckoutService extends BaseService
                     }
                 }
                 if (!empty($cartIds)) {
-                    DB::table('order_cart')
+                    $deleted = DB::table('order_cart')
                         ->where('user_id', (int) $userId)
                         ->whereIn('id', $cartIds)
                         ->delete();
+                    if ($deleted !== count($cartIds)) {
+                        DB::rollback();
+                        return array('ok' => false, 'code' => 'checkout_changed', 'msg' => lang('order_checkout_changed'));
+                    }
                 }
+            }
+
+            // 零应付订单与扣库存同事务落地，通知和权益联动在外层提交后执行。
+            if ($currencyOrderAmount == 0 && !$this->order->changeStatus($orderSn, OrderStatus::PAID, $afterCommit)) {
+                DB::rollback();
+                return array('ok' => false, 'code' => 'order_finalize_failed', 'msg' => lang('order_item_wrong'));
             }
 
             DB::commit();
-
-            // 0 元订单（积分兑换 mode='point' 或 money 模式被优惠券打到 0）跨过 PENDING，
-            // 由 OrderStatusTransition 按现有规则收尾：无 shipping 插件 / 非 product 模块
-            // 自动到 COMPLETED；product + shipping 停 PAID 等发货。
-            if ($mode === 'point' || $orderAmount == 0) {
-                $this->order->changeStatus($orderSn, OrderStatus::PAID);
-                $currentStatus = (string) DB::table('order')->where('order_sn', $orderSn)->value('status');
-                if ($currentStatus !== OrderStatus::PAID && $currentStatus !== OrderStatus::COMPLETED) {
-                    // 收尾失败：走既有取消补偿（退积分/退券/解锁库存），不再对用户谎报成功
-                    $compensated = $this->order->changeStatus($orderSn, OrderStatus::CANCELLED, 'system', 0, '', 'zero amount finalize failed');
-                    Log::error('0 amount order finalize failed', array(
-                        'channel' => 'order',
-                        'module' => 'order',
-                        'payload' => array('order_sn' => $orderSn, 'status' => $currentStatus, 'compensated' => $compensated),
-                    ));
-
-                    return array('ok' => false, 'code' => 'order_finalize_failed', 'msg' => lang('order_item_wrong'));
-                }
-            }
 
             return array(
                 'ok' => true,
@@ -1184,25 +1206,10 @@ class CheckoutService extends BaseService
         } catch (\Exception $e) {
             DB::rollback();
 
-            Log::error('Order create failed: ' . $e->getMessage(), array(
-                'channel' => 'order',
-                'module' => 'order',
-                'payload' => array(
-                    'user_id' => (int) $userId,
-                    'order_sn' => isset($orderSn) ? (string) $orderSn : '',
-                    'mode' => (string) $mode,
-                    'cart_module' => isset($cart['module']) ? (string) $cart['module'] : '',
-                    'item_amount' => isset($cart['item_amount']) ? $cart['item_amount'] : null,
-                    'coupon_id' => (int) $couponId,
-                    'shipping_id' => (string) $shippingId,
-                ),
-                'exception' => get_class($e),
-                'file' => $e->getFile(),
-                'line' => (int) $e->getLine(),
-                'trace' => substr($e->getTraceAsString(), 0, 4000),
-            ));
-
-            return array('ok' => false, 'code' => 'db_error', 'msg' => lang('order_create_failed'));
+            throw $e;
+        } catch (\Throwable $e) {
+            DB::rollback();
+            throw $e;
         }
     }
 

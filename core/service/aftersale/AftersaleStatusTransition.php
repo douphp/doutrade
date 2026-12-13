@@ -3,13 +3,14 @@
 /**
  * DouPHP®
  * ------------------------------------------------------------------------------------
- * Copyright (c) 2013-2026 漳州豆壳网络科技有限公司 (DouCo® Co.,Ltd.)
- *
- * 本软件基于 MIT 协议开源发布，完整协议文本见项目根目录 LICENSE 文件。
- * 网站地址：http://www.douphp.com
+ * 版权所有 2013-2026 漳州豆壳网络科技有限公司，并保留所有权利。
+ * 网站地址: http://www.douphp.com
  * ------------------------------------------------------------------------------------
- * Author: DouCo Co.,Ltd.
- * Release Date: 2026-09-08
+ * 这不是一个自由软件！您只能在遵守授权协议前提下对程序代码进行修改和使用；不允许对程序代码以任何形式任何目的的再发布。
+ * 授权协议: http://www.douphp.com/license.html
+ * ------------------------------------------------------------------------------------
+ * Author: DouCo® Co.,Ltd.
+ * Release Date: 2026-12-12
  */
 
 namespace Dou\Core\Service\Aftersale;
@@ -36,9 +37,7 @@ class AftersaleStatusTransition extends BaseService
 {
     /** 各状态的超时阈值（秒）；不在表内的状态 expired_at 置 NULL（不超时）。 */
     private static $timeoutSeconds = array(
-        AftersaleStatus::PENDING => 432000,        // 5 天卖家不审核 → 自动 APPROVED
         AftersaleStatus::WAITING_RETURN => 864000, // 10 天买家不寄出 → 自动 CANCELLED
-        AftersaleStatus::RETURN_SHIPPED => 864000, // 10 天卖家不确认收货 → 自动 RECEIVED
         AftersaleStatus::REFUNDING => 259200,      // 3 天网关无回调 → REFUND_FAILED
     );
 
@@ -119,7 +118,7 @@ class AftersaleStatusTransition extends BaseService
             return false;
         }
 
-        DB::table('aftersale_log')->data(array(
+        if (!DB::table('aftersale_log')->data(array(
             'aftersale_id' => $aftersaleId,
             'from_status' => $fromStatus,
             'to_status' => $newStatus,
@@ -130,7 +129,9 @@ class AftersaleStatusTransition extends BaseService
             'attachment_token' => '',
             'ip' => (string) $ip,
             'created_at' => date('Y-m-d H:i:s'),
-        ))->insert();
+        ))->insert()) {
+            throw new \RuntimeException('aftersale status log write failed');
+        }
 
         return true;
     }
@@ -150,7 +151,7 @@ class AftersaleStatusTransition extends BaseService
     {
         $aftersaleId = (int) $aftersaleId;
         $status = (string) DB::table('aftersale')->where('id', $aftersaleId)->value('status');
-        DB::table('aftersale_log')->data(array(
+        if (!DB::table('aftersale_log')->data(array(
             'aftersale_id' => $aftersaleId,
             'from_status' => $status,
             'to_status' => $status,
@@ -161,7 +162,9 @@ class AftersaleStatusTransition extends BaseService
             'attachment_token' => '',
             'ip' => (string) $ip,
             'created_at' => date('Y-m-d H:i:s'),
-        ))->insert();
+        ))->insert()) {
+            throw new \RuntimeException('aftersale operation log write failed');
+        }
     }
 
     /**
